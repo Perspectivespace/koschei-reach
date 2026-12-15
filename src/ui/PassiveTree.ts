@@ -1,4 +1,5 @@
 import { BRANCH_COLOR, BRANCH_NAME, PASSIVES, PASSIVE_BY_ID, PASSIVE_NEIGHBORS, type PassiveNode } from '../data/passives';
+import { iconUrl } from '../gfx/assets';
 import { SKILLS, SKILL_ORDER, SKILL_UPGRADE_LEVEL } from '../data/skills';
 import { sfx } from '../game/audio';
 import { passivePointsFree, passivePointsTotal } from '../game/state';
@@ -55,7 +56,7 @@ export class PassiveTreeUI {
     this.pointsEl.innerHTML = `Свободных очков: <b class="${free > 0 ? 'hl' : ''}">${free}</b> из ${passivePointsTotal(st)} · очки дают уровни (со 2-го) и боссы`;
     const NS = 'http://www.w3.org/2000/svg';
     const svg = document.createElementNS(NS, 'svg');
-    svg.setAttribute('viewBox', '-470 -400 940 670');
+    svg.setAttribute('viewBox', '-470 -440 940 720');
     const allocated = new Set(['start', ...st.passives]);
     for (const n of PASSIVES) for (const l of n.links) {
       const m = PASSIVE_BY_ID[l];
@@ -70,10 +71,17 @@ export class PassiveTreeUI {
     for (const b of ['root', 'fire', 'wind'] as const) {
       const k = PASSIVES.find((p) => p.id === b + '_k')!;
       const t = document.createElementNS(NS, 'text');
-      t.setAttribute('x', String(k.x * 1.17)); t.setAttribute('y', String(k.y * 1.17 + (k.y > 0 ? 18 : -8)));
+      const lx = k.x, ly = k.y > 0 ? k.y + 62 : k.y - 30;
+      t.setAttribute('x', String(lx + 20)); t.setAttribute('y', String(ly));
       t.setAttribute('class', 'branch-label'); t.setAttribute('fill', BRANCH_COLOR[b]);
       t.textContent = BRANCH_NAME[b];
       svg.append(t);
+      const ic = document.createElementNS(NS, 'image');
+      const ix = lx - 46, iy = ly - 25;
+      ic.setAttribute('href', iconUrl(b === 'wind' ? 'sk_wind' : b === 'root' ? 'br_root' : 'br_fire'));
+      ic.setAttribute('x', String(ix - 18)); ic.setAttribute('y', String(iy)); ic.setAttribute('width', '36'); ic.setAttribute('height', '36');
+      ic.setAttribute('class', 'branch-icon');
+      svg.append(ic);
     }
     for (const n of PASSIVES) {
       const g = document.createElementNS(NS, 'g');
@@ -95,7 +103,7 @@ export class PassiveTreeUI {
       g.append(c);
       if (n.kind !== 'small') {
         const t = document.createElementNS(NS, 'text');
-        t.setAttribute('x', String(n.x)); t.setAttribute('y', String(n.y + r + 14));
+        t.setAttribute('x', String(n.x)); t.setAttribute('y', String(n.y + r + 17));
         t.setAttribute('class', 'node-label');
         t.textContent = n.name;
         g.append(t);

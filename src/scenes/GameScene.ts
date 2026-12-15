@@ -16,6 +16,7 @@ import { pick, rndInt, shuffle, weighted } from '../game/rng';
 import { addToInventory, passivePointsFree, saveGame, type GameState } from '../game/state';
 import { computeDerived, type Derived } from '../game/stats';
 import { renderMapCanvas } from '../gfx/mapRender';
+import { ENEMY_CORPSE_FRAME, HERO_DIRS, HERO_FRAMES, ORIGIN_Y, itemIcon, type HeroDir } from '../gfx/assets';
 import type { GameHost } from '../ui/host';
 import { UI } from '../ui/UI';
 
@@ -23,7 +24,8 @@ type Img = Phaser.GameObjects.Image;
 
 export interface PlayerRt {
   x: number; y: number; r: number; hp: number; mana: number; dead: boolean;
-  sprite: Img; shadow: Img; aura: Img;
+  sprite: Phaser.GameObjects.Sprite; shadow: Img; aura: Img;
+  pose: 'strike' | 'cast' | null; poseT: number; poseDur: number; dir: HeroDir;
   aim: number; attackT: number; combo: number;
   dashT: number; dashVx: number; dashVy: number; charges: number; chargeT: number;
   iframes: number; invulnT: number; slowT: number;
@@ -51,7 +53,7 @@ interface Proj {
   owner: 'player' | 'enemy'; pierce: number; hit: Set<Target>; kind: string; source?: Enemy; crit: boolean;
 }
 interface GroundItem { item: Item; x: number; y: number; img: Img; label: Phaser.GameObjects.Text; beam?: Img; t: number; }
-interface DmgNum { txt: Phaser.GameObjects.Text; t: number; active: boolean; vx: number; }
+interface DmgNum { txt: Phaser.GameObjects.Text; t: number; active: boolean; vx: number; pop: number; }
 interface Bolt { pts: { x: number; y: number }[]; t: number; dur: number; color: number; width: number; }
 interface Light { x: number; y: number; r: number; a: number; }
 interface Wisp { img: Img; bx: number; by: number; ph: number; }
@@ -110,6 +112,12 @@ export class GameScene extends Phaser.Scene implements GameHost {
   private killerName = '';
   private leaving = false;
   private noResTime = 0;
+  private hitStop = 0;
+  private dryKills = 0;
+  private corpses: Img[] = [];
+  private decor: Img[] = [];
+  private cullT = 0;
+  private motes: { img: Img; x: number; y: number; ph: number; sp: number }[] = [];
 
   constructor() { super('Game'); }
 
@@ -118,6 +126,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     this.state = this.registry.get('state') as GameState;
     this.enemies = []; this.teles = []; this.hazards = []; this.projs = []; this.grounds = []; this.dmgNums = [];
     this.bolts = []; this.timers = []; this.wisps = []; this.mushrooms = []; this.flashes = []; this.boss = null;
+    this.corpses = []; this.decor = []; this.cullT = 0; this.motes = []; this.hitStop = 0; this.lockedAt = {};
     this.portal = null; this.chest = null; this.killedForClear = 0; this.totalForClear = 0; this.flowTile = -1;
     this.dotAcc.clear(); this.keys.clear(); this.leaving = false; this.gameTime = 0;
     this.d = computeDerived(this.state);
@@ -141,13 +150,14 @@ export class GameScene extends Phaser.Scene implements GameHost {
     const px = (m.start.x + 0.5) * TILE, py = (m.start.y + 0.5) * TILE;
     const shadow = this.add.image(px, py, 'shadow').setScale(0.75, 0.7).setDepth(1);
     const aura = this.add.image(px, py, 'glowFeet').setTint(0x7ff3e0).setBlendMode(Phaser.BlendModes.ADD).setAlpha(0.35).setScale(1, 0.8).setDepth(2);
-    const sprite = this.add.image(px, py, 'volkhv').setOrigin(0.5, 0.92);
+    const sprite = this.add.sprite(px, py, 'hero', 0).setOrigin(0.5, ORIGIN_Y.hero);
     this.player = {
       x: px, y: py, r: 13, hp: this.d.maxHp, mana: this.d.maxMana, dead: false, sprite, shadow, aura,
       aim: 0, attackT: 0, combo: 0, dashT: 0, dashVx: 0, dashVy: 0, charges: this.d.dashCharges, chargeT: 0,
       iframes: 0, invulnT: 0, slowT: 0, poisonDps: 0, poisonT: 0, healRate: 0, healT: 0,
       barrier: this.d.flags.has('bereginaBarrier') ? 40 : 0, barrierIdle: 0, unyieldCd: 0, needleCd: 0, postDashT: 0,
       cd: { staff: 0, dash: 0, thunder: 0, feather: 0 }, flask: 3, flaskProg: 0, bob: 0, moving: false, trailT: 0,
+      pose: null, poseT: 0, poseDur: 0, dir: 'down',
     };
 
     this.teleG = this.add.graphics().setDepth(9020);
@@ -164,7 +174,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
       this.spawnPacks();
       if (m.chest) {
         this.chestPos = { x: (m.chest.x + 0.5) * TILE, y: (m.chest.y + 0.5) * TILE };
-        this.chest = this.add.image(this.chestPos.x, this.chestPos.y, 'chest').setOrigin(0.5, 0.8).setDepth(this.chestPos.y);
+        this.chest = this.add.image(this.chestPos.x, this.chestPos.y, 'props', 'chest').setOrigin(0.5, 0.85).setDepth(this.chestPos.y);
       }
     }
 
@@ -225,27 +235,66 @@ export class GameScene extends Phaser.Scene implements GameHost {
       }
       return n;
     };
-    let trees = 0;
     const startX = m.start.x, startY = m.start.y;
+    const rnd = Math.random;
+    const pickF = (arr: string[]) => arr[Math.floor(rnd() * arr.length)];
+    const prop = (x: number, y: number, frame: string, depth: number, scale = 1, oy = 0.92) => {
+      const im = this.add.image(x, y, 'props', frame).setOrigin(0.5, oy).setDepth(depth).setScale(scale).setFlipX(rnd() < 0.5);
+      this.decor.push(im);
+      return im;
+    };
+    const far = (x: number, y: number, pt: { x: number; y: number } | null | undefined, d: number) => !pt || Math.abs(x - pt.x) > d || Math.abs(y - pt.y) > d;
+    const isolated = (x: number, y: number) => {
+      for (let dy = -2; dy <= 2; dy++) for (let dx = -2; dx <= 2; dx++) {
+        const nx = x + dx, ny = y + dy;
+        if (nx < 0 || ny < 0 || nx >= m.w || ny >= m.h || m.grid[ny * m.w + nx] === 2) return false;
+      }
+      return true;
+    };
+    let trees = 0;
     for (let y = 1; y < m.h - 1; y++) for (let x = 1; x < m.w - 1; x++) {
       const i = y * m.w + x;
-      const wx = (x + 0.5) * TILE + (Math.random() - 0.5) * 16, wy = (y + 0.5) * TILE + (Math.random() - 0.5) * 16;
+      const wx = (x + 0.5) * TILE + (rnd() - 0.5) * 16, wy = (y + 0.5) * TILE + (rnd() - 0.5) * 16;
       const nearStart = Math.abs(x - startX) < 3 && Math.abs(y - startY) < 3;
-      if (m.grid[i]) {
+      if (m.grid[i] === 1) {
         const nb = near(x, y);
-        if (nb < 9 && Math.random() < 0.035 && trees < 70) { trees++; this.add.image(wx, wy + 10, 'tree').setOrigin(0.5, 0.95).setDepth(wy + 10).setTint(0x8fa0a8).setScale(0.8 + Math.random() * 0.5).setFlipX(Math.random() < 0.5); }
+        if (nb < 9) {
+          if (rnd() < 0.2) prop(wx, wy + 6, pickF(['reeds1', 'reeds2', 'reeds3']), wy + 6, 0.85 + rnd() * 0.35);
+          else if (rnd() < 0.03 && trees < 60) { trees++; prop(wx, wy + 14, pickF(['tree1', 'tree2', 'tree3']), wy + 14, 0.8 + rnd() * 0.3, 0.95).setTint(0xa8b0a8); }
+        } else if (rnd() < 0.04) prop(wx, wy, pickF(['lily1', 'lily2', 'lily3']), 3, 0.9 + rnd() * 0.3, 0.5).setAlpha(0.9);
         continue;
       }
       if (nearStart) continue;
       const nb = near(x, y);
-      if (nb > 0 && Math.random() < 0.22) this.add.image(wx, wy, 'reeds').setOrigin(0.5, 0.9).setDepth(wy).setScale(0.9 + Math.random() * 0.5).setFlipX(Math.random() < 0.5);
-      else if (Math.random() < 0.012) { this.add.image(wx, wy, 'mushroom').setOrigin(0.5, 0.9).setDepth(wy); this.mushrooms.push({ x: wx, y: wy }); }
-      else if (Math.random() < 0.008) this.add.image(wx, wy, 'stone').setOrigin(0.5, 0.7).setDepth(wy - 8);
-      else if (Math.random() < 0.006) this.add.image(wx, wy, 'bones').setOrigin(0.5, 0.7).setDepth(wy - 8).setFlipX(Math.random() < 0.5);
-      else if (nb === 0 && Math.random() < 0.006 && trees < 90) { trees++; this.add.image(wx, wy, 'tree').setOrigin(0.5, 0.95).setDepth(wy).setTint(0x9aa8b0).setScale(0.7 + Math.random() * 0.4); }
+      // Крупные препятствия (деревья, валуны, руины, идолы) занимают клетку: у них есть коллизия и их обходят враги
+      if (!this.isBossMap && nb === 0 && rnd() < 0.014 && far(x, y, m.exit, 3) && far(x, y, m.chest, 2) && isolated(x, y)) {
+        const k = rnd();
+        const frame = k < 0.5 ? pickF(['tree1', 'tree2', 'tree3']) : k < 0.72 ? pickF(['rock1', 'rock2']) : k < 0.84 ? 'ruin' : k < 0.93 ? 'idol' : 'horseskull';
+        const cx = (x + 0.5) * TILE, cy = (y + 0.5) * TILE + 10;
+        const isTree = frame.startsWith('tree');
+        prop(cx, cy, frame, cy, isTree ? 0.9 + rnd() * 0.25 : 1, 0.95);
+        m.grid[i] = 2;
+        continue;
+      }
+      if (nb > 0 && rnd() < 0.1) prop(wx, wy, pickF(['reeds1', 'reeds2', 'grass']), wy, 0.8 + rnd() * 0.3);
+      else if (rnd() < 0.04) prop(wx, wy, 'grass', wy, 0.7 + rnd() * 0.4);
+      else if (rnd() < 0.006) { prop(wx, wy, 'mushrooms', wy, 0.8 + rnd() * 0.3); this.mushrooms.push({ x: wx, y: wy - 10 }); }
+      else if (rnd() < 0.006) prop(wx, wy, 'bones', 4, 0.9, 0.6);
+      else if (rnd() < 0.004) {
+        const f = pickF(['grave', 'sign', 'fence', 'lantern']);
+        prop(wx, wy, f, wy);
+        if (f === 'lantern') this.mushrooms.push({ x: wx, y: wy - 20 });
+      }
     }
-    // идол у входа
-    this.add.image((startX + 0.5) * TILE - 40, (startY + 0.5) * TILE - 20, 'idol').setOrigin(0.5, 0.95).setDepth((startY + 0.5) * TILE - 20);
+    // идол-чур у входа
+    prop((startX + 0.5) * TILE - 40, (startY + 0.5) * TILE - 20, 'idol', (startY + 0.5) * TILE - 20, 0.85, 0.95).setFlipX(false);
+    // светлячки — живые точки света над болотом
+    for (let k = 0; k < (this.isBossMap ? 24 : 46); k++) {
+      const x = rnd() * m.w * TILE, y = rnd() * m.h * TILE;
+      const img = this.add.image(x, y, 'mote').setBlendMode(Phaser.BlendModes.ADD).setDepth(9050)
+        .setTint(rnd() < 0.3 ? 0xffc870 : this.zone.palette.lightTint).setScale(0.25 + rnd() * 0.25);
+      this.motes.push({ img, x, y, ph: rnd() * 10, sp: 0.4 + rnd() * 0.8 });
+    }
     this.mushrooms.push({ x: (startX + 0.5) * TILE - 40, y: (startY + 0.5) * TILE - 50 });
     // блуждающие огни
     const nW = this.isBossMap ? 6 : 12;
@@ -315,6 +364,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     mk('gold', 'soft', { speed: { min: 30, max: 140 }, lifespan: 1100, scale: { start: 0.3, end: 0 }, tint: [0xffd36b, 0xfff2a0], blendMode: 'ADD', gravityY: -90 });
     mk('poison', 'soft', { speed: { min: 10, max: 50 }, lifespan: 600, scale: { start: 0.22, end: 0 }, tint: [0x9cff7a, 0x5fd04a], blendMode: 'ADD', gravityY: -40 });
     mk('violet', 'soft', { speed: { min: 20, max: 120 }, lifespan: 900, scale: { start: 0.3, end: 0 }, tint: [0xb48cff, 0x7a5aff, 0xe0d0ff], blendMode: 'ADD' });
+    mk('soul', 'soft', { speed: { min: 8, max: 40 }, lifespan: { min: 500, max: 1000 }, scale: { start: 0.45, end: 0.1 }, tint: [0x8fa898, 0x5f7a6a, 0xb0c8b8], alpha: { start: 0.55, end: 0 }, gravityY: -70 }, 8500);
     mk('dash', 'soft', { speed: { min: 5, max: 30 }, lifespan: 380, scale: { start: 0.3, end: 0 }, tint: [0x9fe8ff, 0xffffff], blendMode: 'ADD', alpha: { start: 0.6, end: 0 } });
   }
 
@@ -356,7 +406,9 @@ export class GameScene extends Phaser.Scene implements GameHost {
   // ================== Главный цикл ==================
   update(_t: number, deltaMs: number) {
     if (UI.blocking()) { this.renderDarkness(); return; }
-    const dt = Math.min(0.05, deltaMs / 1000);
+    let dt = Math.min(0.05, deltaMs / 1000);
+    // «стоп-кадр» на сильных попаданиях — ощущение веса удара
+    if (this.hitStop > 0) { this.hitStop -= dt; dt *= 0.12; }
     this.gameTime += dt;
     this.state.playTime += dt;
     const p = this.player;
@@ -449,10 +501,27 @@ export class GameScene extends Phaser.Scene implements GameHost {
       p.moving = true;
     } else p.moving = false;
 
-    p.bob += dt * (p.moving ? 12 : 2.5);
-    const by = p.moving ? -Math.abs(Math.sin(p.bob)) * 2.5 : Math.sin(p.bob) * 0.7;
-    p.sprite.setPosition(p.x, p.y + by).setDepth(p.y);
-    p.sprite.setFlipX(Math.cos(p.aim) < 0);
+    p.bob += dt * (p.moving ? 10 : 2.4);
+    const by = p.moving ? -Math.abs(Math.sin(p.bob)) * 2 : 0;
+    // дыхание в покое, лёгкое «пружинение» при ходьбе
+    const breath = p.moving ? Math.abs(Math.sin(p.bob)) * 0.03 : Math.sin(p.bob) * 0.015;
+    p.sprite.setPosition(p.x, p.y + by).setDepth(p.y).setScale(1 - breath * 0.5, 1 + breath);
+    p.poseT = Math.max(0, p.poseT - dt);
+    if (p.poseT <= 0) p.pose = null;
+    if (p.pose) {
+      p.sprite.anims.stop();
+      const first = p.poseT > p.poseDur * 0.55;
+      p.sprite.setFrame(p.pose === 'strike' ? (first ? HERO_FRAMES.strikeA : HERO_FRAMES.strikeB) : (first ? HERO_FRAMES.castA : HERO_FRAMES.castB));
+      p.sprite.setFlipX(Math.cos(p.aim) < 0);
+    } else {
+      p.sprite.setFlipX(false);
+      let vx = Math.cos(p.aim), vy = Math.sin(p.aim);
+      if (p.dashT > 0) { vx = p.dashVx; vy = p.dashVy; } else if (mx || my) { vx = mx; vy = my; }
+      p.dir = Math.abs(vx) > Math.abs(vy) * 0.9 ? (vx < 0 ? 'left' : 'right') : (vy < 0 ? 'up' : 'down');
+      const key = 'hero-walk-' + p.dir;
+      if (p.moving) { if (p.sprite.anims.currentAnim?.key !== key || !p.sprite.anims.isPlaying) p.sprite.play(key, true); }
+      else { p.sprite.anims.stop(); p.sprite.setFrame(HERO_DIRS.indexOf(p.dir) * 4); }
+    }
     p.sprite.setAlpha(p.iframes > 0 || p.invulnT > 0 ? 0.55 : 1);
     if (p.invulnT > 0) p.sprite.setTint(0xffe9a0); else if (p.postDashT > 0) p.sprite.setTint(0xbff6ff); else if (!p.sprite.tintFill) p.sprite.clearTint();
     p.shadow.setPosition(p.x, p.y + 2);
@@ -504,6 +573,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     p.attackT = SKILLS.staff.cooldown / (1 + d.s.atkSpeedPct / 100);
     p.cd.staff = p.attackT;
     p.combo++;
+    p.pose = 'strike'; p.poseDur = p.poseT = Math.min(0.32, p.attackT);
     const circle = d.flags.has('staffCircle');
     const reach = 82;
     const cx = p.x, cy = p.y - 16;
@@ -535,7 +605,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
       }
       this.emit.spark.explode(5, t.x, t.y - 14);
     }
-    if (hits) { sfx.hit(); if (hits >= 3) this.cameras.main.shake(60, 0.002); }
+    if (hits) { sfx.hit(); this.hitStop = Math.max(this.hitStop, hits >= 3 ? 0.06 : 0.035); if (hits >= 3) this.cameras.main.shake(70, 0.003); }
   }
 
   private castDash() {
@@ -552,14 +622,29 @@ export class GameScene extends Phaser.Scene implements GameHost {
     sfx.dash();
     for (let i = 0; i < 3; i++) {
       this.later(i * 0.04, () => {
-        const g = this.add.image(p.x, p.y, 'volkhv').setOrigin(0.5, 0.92).setTintFill(0x9fe8ff).setAlpha(0.45).setDepth(p.y - 1).setFlipX(p.sprite.flipX).setBlendMode(Phaser.BlendModes.ADD);
+        const g = this.add.image(p.x, p.y, 'hero', p.sprite.frame.name).setOrigin(0.5, ORIGIN_Y.hero).setTintFill(0x9fe8ff).setAlpha(0.5).setDepth(p.y - 1).setFlipX(p.sprite.flipX).setBlendMode(Phaser.BlendModes.ADD);
         this.tweens.add({ targets: g, alpha: 0, duration: 260, onComplete: () => g.destroy() });
       });
     }
   }
 
+  /** Светящийся след руны на земле после удара грома. */
+  private groundMark(x: number, y: number, r: number) {
+    const img = this.add.image(x, y, 'props', 'runes').setDepth(5).setBlendMode(Phaser.BlendModes.ADD).setTint(0x9fe8ff)
+      .setScale((r * 2.2) / 120, (r * 1.4) / 120).setAlpha(0.9);
+    this.tweens.add({ targets: img, alpha: 0, angle: 40, duration: 900, ease: 'Quad.in', onComplete: () => img.destroy() });
+    const scorch = this.add.image(x, y, 'shadow').setDepth(4).setScale(r / 18, r / 26).setAlpha(0.7);
+    this.tweens.add({ targets: scorch, alpha: 0, duration: 2500, delay: 800, onComplete: () => scorch.destroy() });
+  }
+
+  private lockedAt: Partial<Record<SkillId, number>> = {};
+  /** Сообщение о закрытом навыке — не чаще раза в 6 с на навык (раньше всплывало на каждое нажатие). */
   private lockedMsg(id: SkillId) {
-    this.noResource(`${SKILLS[id].name} откроется на ур. ${SKILLS[id].unlockLevel}`);
+    const last = this.lockedAt[id];
+    if (last !== undefined && this.gameTime - last < 6) { UI.hud.flashLocked(id); return; }
+    this.lockedAt[id] = this.gameTime;
+    UI.hud.flashLocked(id);
+    UI.hud.toast(`${SKILLS[id].name} откроется на ${SKILLS[id].unlockLevel} уровне`, 'info');
   }
 
   private castThunder() {
@@ -569,6 +654,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (p.cd.thunder > 0) return;
     if (!this.payCost(SKILLS.thunder.mana)) return;
     p.cd.thunder = SKILLS.thunder.cooldown;
+    p.pose = 'cast'; p.poseDur = p.poseT = 0.35;
     const ptr = this.input.activePointer;
     let tx = ptr.x + this.camX, ty = ptr.y + this.camY;
     const dd = Math.hypot(tx - p.x, ty - p.y), maxR = 400;
@@ -581,7 +667,9 @@ export class GameScene extends Phaser.Scene implements GameHost {
       this.boltFx(tx + 30, ty - 380, tx, ty, 0xb0d8ff, 2);
       this.emit.bolt.explode(26, tx, ty);
       this.flashes.push({ x: tx, y: ty, r: 340, a: 1 });
-      this.cameras.main.shake(110, 0.004);
+      this.cameras.main.shake(140, 0.006);
+      this.hitStop = Math.max(this.hitStop, 0.05);
+      this.groundMark(tx, ty, radius);
       const hitSet = new Set<Target>();
       for (const t of this.targets()) {
         if (Math.hypot(t.x - tx, t.y - ty) > radius + t.r) continue;
@@ -623,6 +711,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     p.cd.feather = SKILLS.feather.cooldown / (1 + d.s.atkSpeedPct / 200);
     const fan = d.flags.has('featherFan');
     const angles = fan ? [-0.22, 0, 0.22] : [0];
+    p.pose = 'cast'; p.poseDur = p.poseT = 0.22;
     sfx.fire();
     for (const da of angles) {
       const a = p.aim + da;
@@ -631,7 +720,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
       Object.assign(pr, { x: p.x + Math.cos(a) * 18, y: p.y - 20 + Math.sin(a) * 18, vx: Math.cos(a) * 560, vy: Math.sin(a) * 560, life: 0.95, r: 10,
         dmg: h.amount, crit: h.crit, owner: 'player', pierce: Math.round(d.s.pierce), kind: 'feather', source: undefined });
       pr.hit.clear();
-      pr.img.setTexture('feather').setRotation(a).setVisible(true).setScale(1);
+      pr.img.setTexture('props', 'featherfx').setBlendMode(Phaser.BlendModes.NORMAL).setRotation(a).setVisible(true).setScale(1.1);
     }
   }
 
@@ -653,7 +742,12 @@ export class GameScene extends Phaser.Scene implements GameHost {
     const dealt = t.takeHit(amount);
     if (dealt <= 0) return;
     this.dmgNumber(t.x, t.y - (t.isBoss ? 90 : 34), dealt, crit ? 'crit' : o.color ?? 'hit');
-    if (crit) sfx.crit();
+    if (crit) { sfx.crit(); this.cameras.main.shake(60, 0.002); }
+    if (!t.isBoss) {
+      const e = t as Enemy, p = this.player;
+      const ang = Math.atan2(e.y - p.y, e.x - p.x);
+      e.knock(ang, (crit ? 260 : 150) * (e.rarity === 'rare' ? 0.5 : 1));
+    }
     const d = this.d;
     if (d.s.leech > 0) this.player.hp = Math.min(d.maxHp, this.player.hp + dealt * d.s.leech / 100);
     if (o.stun) t.applyStun(o.stun);
@@ -690,15 +784,31 @@ export class GameScene extends Phaser.Scene implements GameHost {
     e.label?.destroy(); e.glow?.destroy(); e.bubble?.destroy(); e.shadow.destroy();
     e.label = undefined; e.glow = undefined; e.bubble = undefined;
     const sp = e.sprite;
-    sp.setTint(0x556655);
-    this.tweens.add({ targets: sp, alpha: 0, scaleY: 0.2, scaleX: sp.scaleX * 1.3, duration: 380, onComplete: () => sp.destroy() });
+    sp.anims.stop();
+    sp.setTintFill(0xffffff);
+    this.later(0.06, () => sp.setTint(0x6a5050));
+    // растворение: силуэт тает и уходит вверх дымкой, на земле остаётся тело
+    this.tweens.add({ targets: sp, alpha: 0, y: sp.y - 10, scaleX: sp.scaleX * 0.7, scaleY: sp.scaleY * 1.15, duration: 420, delay: 60, ease: 'Quad.in', onComplete: () => sp.destroy() });
+    this.emit.soul.explode(e.rarity === 'normal' ? 8 : 18, e.x, e.y - 24);
+    const corpse = this.add.image(e.x, e.y + 2, e.def.texture, ENEMY_CORPSE_FRAME).setOrigin(0.5, ORIGIN_Y.enemy).setDepth(4)
+      .setTint(0x8a8078).setAlpha(0).setFlipX(e.x < this.player.x).setScale(sp.scaleY);
+    this.tweens.add({ targets: corpse, alpha: 0.85, duration: 300, delay: 250 });
+    this.tweens.add({ targets: corpse, alpha: 0, duration: 1500, delay: 9000, onComplete: () => { corpse.destroy(); this.corpses = this.corpses.filter((c) => c !== corpse); } });
+    this.corpses.push(corpse);
+    if (this.corpses.length > 36) this.corpses.shift()?.destroy();
     const xpMul = this.zone.xpMult * (1 + 0.1 * (this.zoneLevel - 1)) * (1 + d.s.xpPct / 100) * (e.minion ? 0.4 : 1) * (selfDestruct ? 0.7 : 1);
     this.addXp(XP_REWARD[e.rarity] * xpMul);
     this.state.kills++;
     if (e.countsForClear) { this.killedForClear++; this.updateClear(); }
     p.flaskProg += e.rarity === 'rare' ? 8 : e.rarity === 'magic' ? 3 : 1;
     while (p.flaskProg >= 12) { p.flaskProg -= 12; if (p.flask < 3) p.flask++; else { p.flaskProg = 0; break; } }
-    if (!e.minion) for (const it of rollDrops(e.rarity, this.zoneLevel, d.s.itemFind)) this.dropItem(it, e.x, e.y);
+    if (!e.minion) {
+      let drops = rollDrops(e.rarity, this.zoneLevel, d.s.itemFind);
+      // защита от «пустых» серий: после 10 убийств без добычи что-то обязательно выпадет
+      if (drops.length) this.dryKills = 0;
+      else if (++this.dryKills >= 10) { this.dryKills = 0; drops = [rollItem(this.zoneLevel, Math.random() < 0.75 ? 'magic' : 'normal')]; }
+      for (const it of drops) this.dropItem(it, e.x, e.y);
+    }
     if (e.mods.has('explosive')) {
       const x = e.x, y = e.y, dmg = e.dmg * 1.6;
       this.addTele({ kind: 'circle', x, y, r: 80, dur: 0.8, color: 0xff5a2a, onDone: () => this.explosion(x, y, 80, dmg) });
@@ -804,17 +914,27 @@ export class GameScene extends Phaser.Scene implements GameHost {
   dropItem(item: Item, x: number, y: number) {
     let gx = x + (Math.random() - 0.5) * 40, gy = y + (Math.random() - 0.5) * 30;
     if (this.blocked(gx, gy, 4)) { gx = x; gy = y; }
-    const icon = item.slot === 'weapon' ? 'icon-' + (item.baseId.startsWith('axe') ? 'axe' : item.baseId.startsWith('mace') ? 'mace' : 'staff') : 'icon-' + item.slot;
-    const img = this.add.image(gx, gy, icon).setDepth(gy - 6).setScale(0.9);
+    const img = this.add.image(x, y - 10, 'icon-' + itemIcon(item)).setDepth(gy - 6).setScale(0.55);
     const label = this.add.text(gx, gy - 22, item.name, {
-      fontFamily: 'Georgia, "Times New Roman", serif', fontSize: '12px', color: RARITY_COLOR[item.rarity],
-      backgroundColor: 'rgba(5,8,12,0.78)', padding: { x: 5, y: 2 },
-    }).setOrigin(0.5, 1).setDepth(9400);
+      fontFamily: 'Handjet, monospace', fontSize: '17px', color: RARITY_COLOR[item.rarity],
+      backgroundColor: 'rgba(5,8,12,0.82)', padding: { x: 5, y: 2 },
+    }).setOrigin(0.5, 1).setDepth(9400).setAlpha(0);
+    // Лучи добычи в духе PoE: цвет по редкости, уникальные — выше и ярче
     let beam: Img | undefined;
-    if (item.rarity === 'rare' || item.rarity === 'unique') {
-      beam = this.add.image(gx, gy + 4, 'beam').setOrigin(0.5, 1).setTint(RARITY_HEX[item.rarity]).setBlendMode(Phaser.BlendModes.ADD).setDepth(9045).setAlpha(0.7);
+    if (item.rarity !== 'normal') {
+      const tall = item.rarity === 'unique' ? 1.6 : item.rarity === 'rare' ? 1.15 : 0.6;
+      beam = this.add.image(gx, gy + 4, 'beam').setOrigin(0.5, 1).setTint(RARITY_HEX[item.rarity]).setBlendMode(Phaser.BlendModes.ADD)
+        .setDepth(9045).setAlpha(0).setScale(item.rarity === 'magic' ? 0.6 : 0.9, 0.05);
+      this.tweens.add({ targets: beam, scaleY: tall, alpha: 0.8, duration: 420, delay: 380, ease: 'Back.out' });
     }
-    this.tweens.add({ targets: img, y: gy - 10, duration: 160, yoyo: true, ease: 'Quad.out' });
+    // предмет вылетает дугой и падает на землю
+    this.tweens.add({ targets: img, x: gx, duration: 380, ease: 'Linear' });
+    this.tweens.add({ targets: img, y: { from: y - 10, to: gy - 46 }, duration: 190, ease: 'Quad.out', yoyo: false,
+      onComplete: () => this.tweens.add({ targets: img, y: gy, duration: 190, ease: 'Bounce.out', onComplete: () => {
+        this.emit.spark.explode(item.rarity === 'normal' ? 3 : 8, gx, gy);
+        this.tweens.add({ targets: label, alpha: 1, duration: 150 });
+      } }) });
+    this.tweens.add({ targets: img, angle: { from: -180, to: 0 }, duration: 380 });
     sfx.drop(item.rarity);
     if (item.rarity === 'unique') UI.hud.toast(`Уникальный предмет: ${item.name}!`, 'loot');
     this.grounds.push({ item, x: gx, y: gy, img, label, beam, t: 0 });
@@ -832,9 +952,16 @@ export class GameScene extends Phaser.Scene implements GameHost {
     for (let i = this.grounds.length - 1; i >= 0; i--) {
       const g = this.grounds[i];
       g.t += dt;
-      if (g.beam) g.beam.setAlpha(0.45 + Math.sin(g.t * 3) * 0.2);
-      if (p.dead || g.t < 0) continue;
-      if (Math.hypot(p.x - g.x, p.y - g.y) < 30) {
+      if (g.beam && g.t > 0.8) g.beam.setAlpha(0.55 + Math.sin(g.t * 3) * 0.2);
+      if (p.dead || g.t < 0.5) continue;
+      const dist = Math.hypot(p.x - g.x, p.y - g.y);
+      // «магнит»: предметы рядом сами тянутся к герою
+      if (dist < 80 && dist > 4 && !(this.fullToastT > 0 && this.state.inventory.every(Boolean))) {
+        const k = Math.min(1, dt * 7);
+        g.x += (p.x - g.x) * k; g.y += (p.y - g.y) * k;
+        g.img.setPosition(g.x, g.y); g.label.setPosition(g.x, g.y - 22); g.beam?.setPosition(g.x, g.y + 4);
+      }
+      if (dist < 34) {
         if (addToInventory(this.state, g.item)) {
           sfx.pickup(g.item.rarity === 'rare' || g.item.rarity === 'unique');
           this.floatText(g.x, g.y - 30, g.item.name, RARITY_COLOR[g.item.rarity], 13);
@@ -877,8 +1004,15 @@ export class GameScene extends Phaser.Scene implements GameHost {
   private openPortal(x: number, y: number, kind: 'next' | 'victory') {
     this.portalPos = { x, y };
     this.portalKind = kind;
-    this.portal = this.add.image(x, y, 'portal').setOrigin(0.5, 0.75).setDepth(y).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2);
+    const ring = this.add.image(x, y + 4, 'props', 'runes').setDepth(5).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2, 0.1).setTint(0xb48cff);
+    this.tweens.add({ targets: ring, scaleX: 1.5, scaleY: 0.75, duration: 700, ease: 'Back.out' });
+    this.tweens.add({ targets: ring, angle: 360, duration: 12000, repeat: -1 });
+    const glow = this.add.image(x, y - 50, 'soft').setDepth(y - 1).setBlendMode(Phaser.BlendModes.ADD).setTint(0x9a6aff).setScale(0.1).setAlpha(0.8);
+    this.tweens.add({ targets: glow, scale: 2.4, duration: 700, ease: 'Back.out' });
+    this.tweens.add({ targets: glow, alpha: 0.45, duration: 900, yoyo: true, repeat: -1, delay: 700 });
+    this.portal = this.add.image(x, y, 'props', 'portal').setOrigin(0.5, 0.95).setDepth(y).setScale(0.2);
     this.tweens.add({ targets: this.portal, scale: 1, duration: 700, ease: 'Back.out' });
+    this.flashes.push({ x, y: y - 40, r: 300, a: 1 });
     sfx.portal();
     this.emit.violet.explode(30, x, y - 30);
   }
@@ -893,6 +1027,8 @@ export class GameScene extends Phaser.Scene implements GameHost {
       const c = this.chest;
       this.chest = null;
       c.setTint(0x777777);
+      this.tweens.add({ targets: c, scaleY: 0.85, duration: 80, yoyo: true });
+      this.flashes.push({ x: this.chestPos.x, y: this.chestPos.y, r: 200, a: 1 });
       sfx.drop('rare');
       this.emit.gold.explode(24, this.chestPos.x, this.chestPos.y - 10);
       for (const it of rollDrops('chest', this.zoneLevel, this.d.s.itemFind)) this.dropItem(it, this.chestPos.x, this.chestPos.y + 10);
@@ -1072,7 +1208,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     const pr = this.getProj(tex);
     Object.assign(pr, { x, y, vx, vy, life: 2.2, r: 8, dmg, owner: 'enemy', pierce: 0, kind: tex, source: src, crit: false });
     pr.hit.clear();
-    pr.img.setTexture(tex).setVisible(true).setRotation(Math.atan2(vy, vx)).setScale(1);
+    pr.img.setTexture(tex).setBlendMode(Phaser.BlendModes.ADD).setVisible(true).setRotation(Math.atan2(vy, vx)).setScale(1);
     sfx.enemyShoot();
   }
 
@@ -1228,13 +1364,13 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (!dn) {
       if (this.dmgNums.length >= 80) dn = this.dmgNums.reduce((a, b) => (a.t > b.t ? a : b));
       else {
-        const txt = this.add.text(0, 0, '', { fontFamily: 'Georgia, "Times New Roman", serif', fontStyle: 'bold', fontSize: '15px', color: '#fff', stroke: '#000', strokeThickness: 3 }).setOrigin(0.5).setDepth(9500);
-        dn = { txt, t: 0, active: false, vx: 0 };
+        const txt = this.add.text(0, 0, '', { fontFamily: 'Tiny5, monospace', fontSize: '20px', color: '#fff', stroke: '#000', strokeThickness: 4 }).setOrigin(0.5).setDepth(9500);
+        dn = { txt, t: 0, active: false, vx: 0, pop: 1.4 };
         this.dmgNums.push(dn);
       }
     }
-    dn.active = true; dn.t = 0; dn.vx = (Math.random() - 0.5) * 30;
-    dn.txt.setText(s).setColor(color).setFontSize(size).setPosition(x, y).setAlpha(1).setVisible(true).setScale(1.3);
+    dn.active = true; dn.t = 0; dn.vx = (Math.random() - 0.5) * 30; dn.pop = size >= 20 ? 1.9 : 1.4;
+    dn.txt.setText(s).setColor(color).setFontSize(Math.round(size * 1.3)).setPosition(x, y).setAlpha(1).setVisible(true).setScale(size >= 20 ? 1.9 : 1.4);
   }
 
   private updateDmgNums(dt: number) {
@@ -1243,13 +1379,19 @@ export class GameScene extends Phaser.Scene implements GameHost {
       d.t += dt;
       d.txt.y -= (50 - d.t * 30) * dt;
       d.txt.x += d.vx * dt;
-      d.txt.setScale(d.t < 0.1 ? 1.3 - d.t * 3 : 1);
+      // «поп»: цифра выскакивает крупной и быстро оседает
+      d.txt.setScale(d.t < 0.12 ? d.pop - (d.pop - 1) * (d.t / 0.12) : 1);
       d.txt.setAlpha(d.t > 0.55 ? Math.max(0, 1 - (d.t - 0.55) / 0.35) : 1);
       if (d.t > 0.9) { d.active = false; d.txt.setVisible(false); }
     }
   }
 
   private updateWisps(dt: number) {
+    for (const mo of this.motes) {
+      mo.ph += dt * mo.sp;
+      mo.img.setPosition(mo.x + Math.sin(mo.ph * 0.7) * 50, mo.y + Math.cos(mo.ph * 0.5) * 30 + Math.sin(mo.ph * 3.1) * 5);
+      mo.img.setAlpha(Math.max(0, Math.sin(mo.ph * 1.7)) * 0.9);
+    }
     for (const w of this.wisps) {
       w.ph += dt;
       w.img.setPosition(w.bx + Math.sin(w.ph * 0.5) * 40, w.by + Math.cos(w.ph * 0.37) * 30 - 20 + Math.sin(w.ph * 3) * 4);
@@ -1261,7 +1403,18 @@ export class GameScene extends Phaser.Scene implements GameHost {
     }
   }
 
+  /** Ручной отсев декора вне экрана: сотни спрайтов камыша и деревьев не рисуются зря. */
+  private cullDecor(dt: number) {
+    this.cullT -= dt;
+    if (this.cullT > 0) return;
+    this.cullT = 0.2;
+    const x0 = this.camX - 120, y0 = this.camY - 60, x1 = this.camX + VIEW_W + 120, y1 = this.camY + VIEW_H + 200;
+    for (const im of this.decor) im.setVisible(im.x > x0 && im.x < x1 && im.y > y0 && im.y < y1);
+    for (const mo of this.motes) mo.img.setVisible(mo.x > x0 && mo.x < x1 && mo.y > y0 && mo.y < y1);
+  }
+
   private updateCamera(dt: number) {
+    this.cullDecor(dt);
     const p = this.player, m = this.map;
     const tx = p.x - VIEW_W / 2, ty = p.y - 20 - VIEW_H / 2;
     const k = Math.min(1, dt * 8);

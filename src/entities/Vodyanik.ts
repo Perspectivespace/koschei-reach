@@ -1,6 +1,8 @@
 import Phaser from 'phaser';
 import type { GameScene } from '../scenes/GameScene';
 import type { Target } from './types';
+import { ORIGIN_Y } from '../gfx/assets';
+import { UI } from '../ui/UI';
 
 type Attack = 'tail' | 'jets' | 'whirl';
 
@@ -25,7 +27,10 @@ export class Vodyanik implements Target {
   floodAlpha = 0;
   floodTick = 0;
   lastAttack: Attack = 'jets';
-  sprite: Phaser.GameObjects.Image;
+  sprite: Phaser.GameObjects.Sprite;
+  poseT = 0;
+  runeImgs: Phaser.GameObjects.Image[] = [];
+  waterTS: Phaser.GameObjects.TileSprite;
   shadow: Phaser.GameObjects.Image;
   glow: Phaser.GameObjects.Image;
   flood: Phaser.GameObjects.RenderTexture;
@@ -36,9 +41,10 @@ export class Vodyanik implements Target {
     this.scale = 1 + 0.12 * (level - 1);
     this.shadow = scene.add.image(x, y, 'shadow').setScale(3.6, 2.6).setDepth(1);
     this.glow = scene.add.image(x, y, 'glowFeet').setTint(0x40e0c0).setBlendMode(Phaser.BlendModes.ADD).setScale(4, 3).setAlpha(0.6).setDepth(2);
-    this.sprite = scene.add.image(x, y, 'vodyanik').setOrigin(0.5, 0.9).setAlpha(0);
+    this.sprite = scene.add.sprite(x, y, 'vodyanik', 0).setOrigin(0.5, ORIGIN_Y.boss).setScale(0.85).setAlpha(0);
     const W = scene.map.w * 32, H = scene.map.h * 32;
     this.flood = scene.add.renderTexture(0, 0, W, H).setOrigin(0).setDepth(3).setAlpha(0);
+    this.waterTS = scene.make.tileSprite({ x: 0, y: 0, width: W, height: H, key: 'tex_water', add: false }).setOrigin(0);
   }
 
   takeHit(amount: number) {
@@ -54,7 +60,14 @@ export class Vodyanik implements Target {
 
   rise() {
     const s = this.scene;
-    s.tweens.add({ targets: this.sprite, alpha: 1, duration: 900 });
+    // выход босса: поднимается из омута, вспышка, имя крупно
+    this.sprite.setFrame(2).setDepth(this.y);
+    this.sprite.y = this.y + 60;
+    s.tweens.add({ targets: this.sprite, alpha: 1, duration: 700 });
+    s.tweens.add({ targets: this.sprite, y: this.y, duration: 1100, ease: 'Back.out' });
+    s.cameras.main.flash(350, 30, 90, 100);
+    UI.hud.showBanner('Водяник', 'Хозяин Гнилой Топи');
+    this.poseT = 1.4;
     s.sfxRoar();
     s.cameras.main.shake(600, 0.006);
     s.splashFx(this.x, this.y, 40);
@@ -64,12 +77,24 @@ export class Vodyanik implements Target {
   private redrawFlood() {
     const W = this.scene.map.w * 32, H = this.scene.map.h * 32;
     this.flood.clear();
-    this.flood.fill(0x1d6d8a, 0.55);
+    // вода паводка: та же пиксельная текстура, что и омуты, но светлее — её видно сразу
+    this.waterTS.setTilePosition(this.scene.time.now * 0.01, 0).setTint(0x9fe0e8);
+    this.flood.draw(this.waterTS, 0, 0);
+    this.flood.fill(0x2a8aa0, 0.35);
     const img = this.scene.lightImg;
     for (const is of this.islands) {
       img.setScale((is.r * 2.3) / 256).setAlpha(1);
       for (let i = 0; i < 3; i++) this.flood.erase(img, is.x, is.y);
     }
+    // безопасные островки отмечены светящимися рунами
+    for (const r of this.runeImgs) r.destroy();
+    this.runeImgs = this.islands.map((is) => {
+      const r = this.scene.add.image(is.x, is.y, 'props', 'runes').setDepth(4).setBlendMode(Phaser.BlendModes.ADD).setTint(0xffe9a0)
+        .setScale((is.r * 1.9) / 120, (is.r * 1.3) / 120).setAlpha(0);
+      this.scene.tweens.add({ targets: r, alpha: 0.75, duration: 600 });
+      this.scene.tweens.add({ targets: r, angle: 360, duration: 14000, repeat: -1 });
+      return r;
+    });
     void W; void H;
   }
 
@@ -98,6 +123,8 @@ export class Vodyanik implements Target {
       s.toast('Водяник в ярости!', 'warn');
       s.sfxRoar();
       s.tweens.add({ targets: this, floodAlpha: 0, duration: 1500 });
+      for (const r of this.runeImgs) s.tweens.add({ targets: r, alpha: 0, duration: 1200, onComplete: () => r.destroy() });
+      this.runeImgs = [];
       this.speedMult = 1.3;
     }
   }
@@ -118,6 +145,7 @@ export class Vodyanik implements Target {
     else if (dist < 210) a = Math.random() < 0.7 ? 'tail' : 'jets';
     else a = 'jets';
     this.lastAttack = a;
+    this.poseT = 0.8;
     const k = this.scale;
     const cdMul = this.phase === 3 ? 0.77 : this.phase === 2 ? 1.2 : 1;
     if (a === 'tail') {
@@ -202,8 +230,11 @@ export class Vodyanik implements Target {
       if (this.slowT > 0) this.slowT -= dt;
     }
     this.bob += dt * 2;
+    this.poseT = Math.max(0, this.poseT - dt);
     const sp = this.sprite;
-    sp.setPosition(this.x, this.y + Math.sin(this.bob) * 3).setDepth(this.y);
+    sp.setFrame(this.phase === 3 ? 3 : this.poseT > 0 ? 2 : Math.sin(this.bob * 0.8) > 0 ? 0 : 1);
+    sp.setScale(0.85 * (1 + Math.sin(this.bob) * 0.01), 0.85 * (1 - Math.sin(this.bob) * 0.015));
+    if (this.active) sp.setPosition(this.x, this.y + Math.sin(this.bob) * 2).setDepth(this.y);
     sp.setFlipX(p.x < this.x);
     if (this.flashT > 0) sp.setTintFill(0xffffff);
     else if (this.phase === 3) sp.setTint(0xffa0a0);
@@ -214,6 +245,10 @@ export class Vodyanik implements Target {
 
   destroyVisuals() {
     const s = this.scene;
+    for (const r of this.runeImgs) r.destroy();
+    this.runeImgs = [];
+    this.sprite.setTint(0x506060);
+    s.tweens.add({ targets: this.sprite, y: this.y + 50, scaleY: 0.5, duration: 1600, ease: 'Quad.in' });
     s.tweens.add({ targets: [this.sprite, this.glow, this.shadow], alpha: 0, duration: 1600, onComplete: () => { this.sprite.destroy(); this.glow.destroy(); this.shadow.destroy(); } });
     s.tweens.add({ targets: this, floodAlpha: 0, duration: 1000, onUpdate: () => this.flood.setAlpha(this.floodAlpha) });
   }

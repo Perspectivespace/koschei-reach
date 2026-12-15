@@ -1,4 +1,7 @@
 import Phaser from 'phaser';
+import '@fontsource/tiny5/400.css';
+import '@fontsource/handjet/400.css';
+import '@fontsource/handjet/600.css';
 import './style.css';
 import { VIEW_H, VIEW_W } from './data/constants';
 import { BootScene } from './scenes/BootScene';
@@ -13,7 +16,7 @@ const game = new Phaser.Game({
   height: VIEW_H,
   backgroundColor: '#05070c',
   scale: { mode: Phaser.Scale.FIT, autoCenter: Phaser.Scale.CENTER_BOTH },
-  render: { antialias: true, powerPreference: 'high-performance' },
+  render: { antialias: true, roundPixels: true, powerPreference: 'high-performance' },
   fps: { target: 60 },
   disableContextMenu: true,
   scene: [BootScene, TitleScene, GameScene],

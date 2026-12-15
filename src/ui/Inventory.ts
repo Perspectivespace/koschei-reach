@@ -1,9 +1,8 @@
 import { RARITY_COLOR } from '../data/constants';
 import type { EquipSlot, Item } from '../data/items';
-import { baseOf } from '../game/loot';
 import { sfx } from '../game/audio';
 import { computeDerived, summary } from '../game/stats';
-import { ICON_URLS } from '../gfx/textures';
+import { iconUrl, itemIcon } from '../gfx/assets';
 import { h } from './dom';
 import type { GameHost } from './host';
 import { compareBlock, itemCard } from './Tooltip';
@@ -53,8 +52,7 @@ export class InventoryUI {
   private cell(it: Item | null, extraClass = '') {
     const c = h('div', { class: 'cell ' + extraClass + (it ? ' r-' + it.rarity : '') });
     if (it) {
-      const b = baseOf(it);
-      c.append(h('img', { src: ICON_URLS[b.icon] ?? '', alt: '' }));
+      c.append(h('img', { src: iconUrl(itemIcon(it)), alt: '' }));
       c.style.setProperty('--rc', RARITY_COLOR[it.rarity]);
     }
     return c;

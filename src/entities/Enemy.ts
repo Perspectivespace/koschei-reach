@@ -3,6 +3,7 @@ import { RARITY_HEX, TILE } from '../data/constants';
 import type { EnemyDef } from '../data/enemies';
 import { MODIFIERS, type ModId } from '../data/modifiers';
 import type { GameScene } from '../scenes/GameScene';
+import { ORIGIN_Y, VIS_H } from '../gfx/assets';
 import type { Target } from './types';
 
 export type EnemyRarity = 'normal' | 'magic' | 'rare';
@@ -26,7 +27,8 @@ export class Enemy implements Target {
   dead = false; aggro = false; minion = false; countsForClear = true;
   lastHurt = 0;
   name: string;
-  sprite: Phaser.GameObjects.Image;
+  sprite: Phaser.GameObjects.Sprite;
+  kbx = 0; kby = 0;
   shadow: Phaser.GameObjects.Image;
   glow?: Phaser.GameObjects.Image;
   bubble?: Phaser.GameObjects.Image;
@@ -63,14 +65,15 @@ export class Enemy implements Target {
       this.glow = sc.add.image(x, y, 'glowFeet').setTint(RARITY_HEX[rarity]).setBlendMode(Phaser.BlendModes.ADD)
         .setScale(this.r / 15, this.r / 20).setAlpha(0.8).setDepth(2);
     }
-    this.sprite = sc.add.image(x, y, def.texture).setOrigin(0.5, 0.92).setScale(sz);
+    this.sprite = sc.add.sprite(x, y, def.texture, 0).setOrigin(0.5, ORIGIN_Y.enemy).setScale(sz);
+    this.sprite.play({ key: def.texture + '-move', startFrame: Math.floor(Math.random() * 4) });
     if (this.maxShield > 0) {
       this.bubble = sc.add.image(x, y, 'bubble').setBlendMode(Phaser.BlendModes.ADD).setDepth(9015);
     }
     if (rarity !== 'normal') {
       const modsText = [...mods].map((m) => MODIFIERS[m].name).join(' · ');
       this.label = sc.add.text(x, y, `${this.name}\n${modsText}`, {
-        fontFamily: 'Georgia, "Times New Roman", serif', fontSize: '12px', align: 'center',
+        fontFamily: 'Handjet, monospace', fontSize: '16px', align: 'center',
         color: rarity === 'rare' ? '#f2d24b' : '#8ea5ff', stroke: '#000', strokeThickness: 3,
       }).setOrigin(0.5, 1).setDepth(9400);
       this.label.setLineSpacing(-2);
@@ -78,7 +81,13 @@ export class Enemy implements Target {
     this.syncVisual(0);
   }
 
-  get spriteTop() { return this.y - this.sprite.displayHeight * 0.92; }
+  get spriteTop() { return this.y - (VIS_H[this.def.texture] ?? 60) * this.sprite.scaleY; }
+
+  /** Отброс от удара: импульс гаснет за ~0,15 с, стены учитываются. */
+  knock(angle: number, force: number) {
+    const k = this.mods.has('stone') ? 0.4 : 1;
+    this.kbx += Math.cos(angle) * force * k; this.kby += Math.sin(angle) * force * k;
+  }
 
   takeHit(amount: number): number {
     if (this.dead) return 0;
@@ -130,6 +139,12 @@ export class Enemy implements Target {
     }
     if (this.slowT > 0) { this.slowT -= dt; if (this.slowT <= 0) this.slowAmt = 0; }
     if (this.flashT > 0) this.flashT -= dt;
+    if (this.kbx || this.kby) {
+      s.moveCircle(this, this.kbx * dt, this.kby * dt, this.r);
+      const decay = Math.exp(-dt * 14);
+      this.kbx *= decay; this.kby *= decay;
+      if (Math.abs(this.kbx) + Math.abs(this.kby) < 8) { this.kbx = 0; this.kby = 0; }
+    }
     if (this.maxShield > 0) {
       this.shieldIdle += dt;
       if (this.shieldIdle > 6 && this.shield < this.maxShield) this.shield = this.maxShield;
@@ -266,12 +281,18 @@ export class Enemy implements Target {
     sp.setPosition(this.x, this.y + by).setDepth(this.y);
     sp.setFlipX(this.scene.player.x < this.x);
     const base = this.rarity === 'rare' ? 1.3 : this.rarity === 'magic' ? 1.12 : 1;
+    // анимация: шаг ускоряется в погоне, замирает при оглушении
+    sp.anims.timeScale = this.stunT > 0 ? 0 : this.st === 'chase' || this.st === 'lunge' || this.st === 'retreat' ? 1.6 : 0.7;
+    const lean = this.st === 'lunge' || this.st === 'leap' ? (sp.flipX ? -12 : 12) : 0;
+    sp.angle += (lean - sp.angle) * Math.min(1, dt * 12);
     if (this.st === 'windup' || this.st === 'fuse') {
-      const k = 1 + Math.sin(this.scene.time.now / 40) * 0.06;
-      sp.setScale(base * k);
+      // замах: существо сжимается и наливается красным — читаемый телеграф атаки
+      const k = Math.sin(this.scene.time.now / 40) * 0.06;
+      sp.setScale(base * (1 + k), base * (0.92 - k));
       sp.setTint(0xff7a6a);
     } else {
-      sp.setScale(base);
+      const sq = this.flashT > 0 ? 0.12 : 0;
+      sp.setScale(base * (1 + sq), base * (1 - sq));
       if (this.flashT > 0) sp.setTintFill(0xffffff);
       else if (this.stunT > 0) sp.setTint(0xfff3a0);
       else if (this.igniteT > 0) sp.setTint(0xffb08a);

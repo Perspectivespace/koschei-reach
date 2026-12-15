@@ -158,3 +158,74 @@ kbd { display: inline-block; background: #12181b; border: 1px solid #4a3a26; bor
 .death-title { font-size: 84px; color: #c0302a; letter-spacing: 8px; text-shadow: 0 0 30px #600, 0 4px 0 #000; }
 .death-sub { font-size: 20px; color: #e6dcc0; margin: 6px 0 10px; }
 .death .btn { margin-top: 22px; }
+
+/* ===================== v2 · пиксельный стиль интерфейса ===================== */
+:root { --px-frame: #6b4f28; --px-hi: #c39a52; --px-lo: #24180b; --px-bg: #0e0b08; }
+html, body, button, #ui, .card, .tooltip { font-family: Handjet, monospace; }
+#ui { -webkit-font-smoothing: none; }
+/* рамка «кованая бронза»: светлая кромка, тёмная подложка, чёрный контур */
+.panel, .card, .skillbar, .toast, .minimap, .hud-btn, .zone {
+  border-radius: 0 !important;
+}
+.panel { background: linear-gradient(180deg, #15100bf5, #0a0806f7); border: 3px solid var(--px-frame);
+  box-shadow: 0 0 0 2px #000, inset 0 0 0 2px var(--px-lo), inset 0 2px 0 3px #c39a5222, 0 16px 44px #000d; }
+.panel-title { font-weight: 700; font-size: 22px; letter-spacing: 3px; color: #f0c860; text-shadow: 2px 2px 0 #000; border-bottom: 2px solid var(--px-frame); }
+.panel-sub, .zone-act, .cmp-title, .banner-sub, .title-ornament { font-weight: 700; }
+.x-btn { border-radius: 0; border: 2px solid var(--px-frame); background: #000a; }
+.btn { border-radius: 0 !important; border: 2px solid var(--px-hi) !important; box-shadow: inset 0 -3px 0 #0008, inset 0 2px 0 #fff2, 0 0 0 2px #000 !important;
+  font-weight: 700; letter-spacing: 1px; background: linear-gradient(#3a2a14, #1d1409) !important; }
+.btn:hover { background: linear-gradient(#4e381a, #261a0b) !important; }
+.card { border: 2px solid #5a4528; box-shadow: 0 0 0 2px #000, 0 8px 26px #000; background: #080705f7; }
+.card-name { font-weight: 700; text-shadow: 1px 1px 0 #000; font-size: 18px; }
+.card-sep { height: 2px; background: repeating-linear-gradient(90deg, #5a4528 0 4px, transparent 4px 8px); }
+.toast { border: 2px solid var(--px-frame); border-left: 5px solid var(--teal); background: #0b0907ee; box-shadow: 0 0 0 2px #000; font-size: 15px; }
+.toast.warn { border-left-color: #ff8a3a; } .toast.good { border-left-color: #8fd16a; } .toast.loot { border-left-color: #ff9a3c; }
+.zone { background: linear-gradient(90deg, #0b0907e6, #0b090700); padding: 8px 14px 8px 12px; border-left: 3px solid var(--px-frame); }
+.zone-map { font-size: 21px; text-shadow: 2px 2px 0 #000; }
+.minimap { border: 3px solid var(--px-frame) !important; box-shadow: 0 0 0 2px #000, 0 6px 18px #000 !important; image-rendering: pixelated; }
+.hud-btn { border: 2px solid var(--px-frame); background: #0b0907e6; font-size: 12px; box-shadow: 0 0 0 1px #000; }
+.banner-title { font-weight: 700; font-size: 52px; letter-spacing: 4px; text-shadow: 3px 3px 0 #000, 0 0 24px rgba(127,243,224,.35); }
+/* панель навыков */
+.skillbar { border: 3px solid var(--px-frame); background: linear-gradient(#17110af0, #0a0806f0); box-shadow: 0 0 0 2px #000, inset 0 0 0 2px var(--px-lo), 0 6px 22px #000c; padding: 7px 10px; }
+.slot { border-radius: 0; border: 3px solid #4a3519; box-shadow: 0 0 0 2px #000, inset 0 0 0 1px #000; background: #070605; }
+.slot-icon { position: absolute; inset: 0; }
+.slot-icon img { width: 100%; height: 100%; display: block; image-rendering: pixelated; }
+.slot-key { font-weight: 700; text-shadow: 1px 1px 0 #000; }
+.slot.shake { animation: kr-shake .35s; border-color: #b03a2a; }
+@keyframes kr-shake { 0%,100% { transform: translateX(0) } 20% { transform: translateX(-4px) } 40% { transform: translateX(4px) } 60% { transform: translateX(-3px) } 80% { transform: translateX(2px) } }
+/* сферы здоровья и маны в бронзовой оправе + переливающаяся поверхность */
+.orb { border: 5px solid #3b2a14; box-shadow: 0 0 0 2px #000, 0 0 0 6px #8a6a34, 0 0 0 8px #000, inset 0 0 22px #000, 0 8px 22px #000c; }
+.orb-fill { overflow: hidden; }
+.orb-fill::before { content: ''; position: absolute; left: -60%; width: 220%; top: -5px; height: 10px; border-radius: 50%;
+  background: radial-gradient(ellipse at center, rgba(255,255,255,.45), rgba(255,255,255,0) 70%); animation: kr-wave 3.2s ease-in-out infinite alternate; }
+.orb-fill::after { content: ''; position: absolute; inset: 0; background: repeating-linear-gradient(0deg, rgba(0,0,0,.12) 0 2px, transparent 2px 4px); }
+@keyframes kr-wave { from { transform: translateX(-12%) } to { transform: translateX(12%) } }
+.orb-text { font-weight: 700; font-size: 17px; text-shadow: 2px 2px 0 #000; }
+.xpbar { border-radius: 0 !important; border: 2px solid #3b2a14 !important; box-shadow: 0 0 0 1px #000; }
+/* инвентарь */
+.cell { border-radius: 0; border: 2px solid #2a221a; background: linear-gradient(#0f0c09, #070605); box-shadow: inset 0 0 0 1px #000; }
+.cell img { width: 52px; height: 52px; image-rendering: pixelated; filter: drop-shadow(1px 2px 0 #000); }
+.cell[class*=" r-"] { border-width: 2px; }
+/* древо пассивок: крупнее и читабельнее подписи */
+.node-label { font-family: Handjet, monospace; font-size: 15px; fill: #e6dcc0; paint-order: stroke; stroke: #000; stroke-width: 3.5px; stroke-linejoin: round; }
+.branch-label { font-family: Handjet, monospace; font-weight: 700; font-size: 20px; paint-order: stroke; stroke: #000; stroke-width: 4px; }
+.branch-icon { image-rendering: pixelated; }
+.tree-head { font-size: 15px; }
+/* титульный экран */
+.game-title { font-family: Handjet, monospace; font-weight: 700; font-size: 96px; letter-spacing: 4px; color: #f2e6c4;
+  text-shadow: 4px 4px 0 #000, 0 0 40px rgba(127,243,224,.35), 0 0 80px rgba(0,0,0,.9); }
+.death-title { font-family: Handjet, monospace; font-weight: 700; text-shadow: 4px 4px 0 #000, 0 0 30px #600; }
+
+/* шрифты: Tiny5 — заголовки и цифры, Handjet — текст (оба OFL, с кириллицей) */
+html, body, button, #ui, .card, .tooltip { font-size-adjust: 0.56; letter-spacing: .2px; }
+.game-title, .banner-title, .panel-title, .death-title, .orb-text, .slot-key, .slot-cdtxt, .btn, .zone-map, .hud-btn,
+.card-name, .branch-label, .title-ornament, .banner-sub, .zone-act, .panel-sub, .cmp-title, .xp-text, .slot-lock, .slot-badge, .tree-head b {
+  font-family: Tiny5, monospace !important; font-size-adjust: none; font-weight: 400 !important; letter-spacing: 1px; }
+.game-title { font-size: 100px; letter-spacing: 6px; }
+.banner-title { font-size: 56px; }
+.panel-title { font-size: 24px; }
+.card-name { font-size: 19px; }
+.orb-text { font-size: 18px; }
+.zone-map { font-size: 22px; }
+.node-label { font-size-adjust: 0.56; font-size: 16px; font-weight: 600; }
+.branch-label { font-size: 20px; }

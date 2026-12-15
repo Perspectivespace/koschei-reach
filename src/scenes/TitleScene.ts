@@ -1,39 +1,34 @@
 import Phaser from 'phaser';
-import { TILE, VIEW_H, VIEW_W } from '../data/constants';
+import { VIEW_H, VIEW_W } from '../data/constants';
 import { ZONES } from '../data/zones';
 import { sfx } from '../game/audio';
 import { makeUnique, rollItem } from '../game/loot';
-import { generateMap } from '../game/mapgen';
 import { hasSave, loadGame, newState, saveGame, type GameState } from '../game/state';
-import { renderMapCanvas } from '../gfx/mapRender';
 import { UI } from '../ui/UI';
 
 export class TitleScene extends Phaser.Scene {
-  private wisps: { img: Phaser.GameObjects.Image; bx: number; by: number; ph: number }[] = [];
+  private motes: { img: Phaser.GameObjects.Image; bx: number; by: number; ph: number; sp: number }[] = [];
   private fog!: Phaser.GameObjects.TileSprite;
+  private fog2!: Phaser.GameObjects.TileSprite;
+  private bg!: Phaser.GameObjects.Image;
   private t = 0;
   constructor() { super('Title'); }
 
   create() {
     const zone = ZONES[0];
-    const m = generateMap({ name: 'title', fill: 0.47, size: 44, rooms: 4 }, 1337, 0);
-    if (this.textures.exists('titlebg')) this.textures.remove('titlebg');
-    this.textures.addCanvas('titlebg', renderMapCanvas(m, zone.palette));
-    this.add.image(0, 0, 'titlebg').setOrigin(0);
+    // пиксель-арт заставка: ночная топь, волхв и замок Кощея вдали
+    this.bg = this.add.image(VIEW_W / 2, VIEW_H / 2, 'title').setDisplaySize(VIEW_W * 1.06, VIEW_H * 1.06);
+    this.fog = this.add.tileSprite(0, VIEW_H * 0.45, VIEW_W, VIEW_H * 0.55, 'fog').setOrigin(0).setTint(zone.palette.fogTint).setAlpha(0.18).setBlendMode(Phaser.BlendModes.SCREEN);
+    this.fog2 = this.add.tileSprite(0, VIEW_H * 0.6, VIEW_W, VIEW_H * 0.4, 'fog').setOrigin(0).setTint(0xbfd8e0).setAlpha(0.12).setTileScale(1.6).setBlendMode(Phaser.BlendModes.SCREEN);
+    this.motes = [];
     for (let i = 0; i < 40; i++) {
-      const x = Math.random() * m.w * TILE, y = Math.random() * m.h * TILE;
-      this.add.image(x, y, 'tree').setOrigin(0.5, 0.95).setTint(0x7a8890).setScale(0.8 + Math.random() * 0.6).setDepth(y);
+      const bx = Math.random() * VIEW_W, by = VIEW_H * 0.35 + Math.random() * VIEW_H * 0.65;
+      const img = this.add.image(bx, by, 'mote').setTint(Math.random() < 0.35 ? 0xffb860 : zone.palette.lightTint).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2 + Math.random() * 0.3);
+      this.motes.push({ img, bx, by, ph: Math.random() * 10, sp: 0.4 + Math.random() * 0.8 });
     }
-    this.wisps = [];
-    for (let i = 0; i < 18; i++) {
-      const bx = Math.random() * m.w * TILE, by = Math.random() * m.h * TILE;
-      const img = this.add.image(bx, by, 'soft').setTint(zone.palette.lightTint).setBlendMode(Phaser.BlendModes.ADD).setScale(0.4).setDepth(5000);
-      this.wisps.push({ img, bx, by, ph: Math.random() * 10 });
-    }
-    this.add.rectangle(0, 0, VIEW_W, VIEW_H, 0x04060c, 0.5).setOrigin(0).setScrollFactor(0).setDepth(6000);
-    this.fog = this.add.tileSprite(0, 0, VIEW_W, VIEW_H, 'fog').setOrigin(0).setScrollFactor(0).setTint(zone.palette.fogTint).setAlpha(0.25).setDepth(6001);
-    this.add.image(0, 0, 'vignette').setOrigin(0).setScrollFactor(0).setDepth(6002);
-    this.cameras.main.setScroll(200, 200);
+    this.add.image(0, 0, 'vignette').setOrigin(0).setAlpha(0.9);
+    this.add.rectangle(0, 0, VIEW_W, VIEW_H, 0x02040a, 0.25).setOrigin(0);
+    this.cameras.main.fadeIn(600, 0, 0, 0);
 
     UI.hud.show(false);
     UI.closePanels();
@@ -87,13 +82,17 @@ export class TitleScene extends Phaser.Scene {
   }
 
   update(_t: number, dms: number) {
-    this.t += dms / 1000;
-    this.cameras.main.setScroll(200 + Math.sin(this.t * 0.05) * 120, 200 + this.t * 4 % 300);
-    this.fog.setTilePosition(this.t * 12, this.t * 3);
-    for (const w of this.wisps) {
-      w.ph += dms / 1000;
-      w.img.setPosition(w.bx + Math.sin(w.ph * 0.5) * 40, w.by + Math.cos(w.ph * 0.37) * 30);
-      w.img.setAlpha(0.6 + Math.sin(w.ph * 2.3) * 0.3);
+    const dt = dms / 1000;
+    this.t += dt;
+    // медленный «наезд» камеры и дрейф тумана
+    const z = 1.06 + Math.sin(this.t * 0.08) * 0.02;
+    this.bg.setDisplaySize(VIEW_W * z, VIEW_H * z).setPosition(VIEW_W / 2 + Math.sin(this.t * 0.05) * 10, VIEW_H / 2);
+    this.fog.setTilePosition(this.t * 14, 0);
+    this.fog2.setTilePosition(-this.t * 8, this.t * 2);
+    for (const w of this.motes) {
+      w.ph += dt * w.sp;
+      w.img.setPosition(w.bx + Math.sin(w.ph * 0.6) * 40, w.by + Math.cos(w.ph * 0.4) * 24);
+      w.img.setAlpha(Math.max(0, Math.sin(w.ph * 1.5)) * 0.9);
     }
   }
 }

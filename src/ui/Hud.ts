@@ -1,4 +1,5 @@
 import { SKILLS, SKILL_ORDER, type SkillId } from '../data/skills';
+import { iconUrl } from '../gfx/assets';
 import type { MapData } from '../game/mapgen';
 import { h } from './dom';
 
@@ -14,12 +15,8 @@ export interface HudData {
   bloodMagic: boolean;
 }
 
-const SKILL_GLYPH: Record<SkillId, string> = {
-  staff: '<svg viewBox="0 0 40 40"><path d="M8 34 L30 8" stroke="#c9a45a" stroke-width="4" stroke-linecap="round"/><circle cx="31" cy="7" r="5" fill="#7ff3e0"/><path d="M14 10 A 16 16 0 0 1 34 22" stroke="#bffff4" stroke-width="2" fill="none" opacity=".8"/></svg>',
-  dash: '<svg viewBox="0 0 40 40"><path d="M6 26 Q 18 22 34 12" stroke="#9fe8ff" stroke-width="3" fill="none"/><path d="M6 32 Q 20 28 30 22" stroke="#6fc3ff" stroke-width="2" fill="none" opacity=".7"/><path d="M8 18 Q 16 16 24 10" stroke="#cdf6ff" stroke-width="2" fill="none" opacity=".6"/></svg>',
-  thunder: '<svg viewBox="0 0 40 40"><path d="M22 4 L12 22 H20 L16 36 L30 16 H22 Z" fill="#fff2a0" stroke="#ffd36b" stroke-width="1.5"/></svg>',
-  feather: '<svg viewBox="0 0 40 40"><path d="M8 32 Q 14 10 34 6 Q 28 24 8 32 Z" fill="#ff8a2a"/><path d="M8 32 L30 9" stroke="#fff2b0" stroke-width="1.5"/></svg>',
-};
+const img = (n: string) => `<img src="${iconUrl(n)}" alt="" draggable="false">`;
+const SKILL_GLYPH: Record<SkillId, string> = { staff: img('sk_staff'), dash: img('sk_wind'), thunder: img('sk_thunder'), feather: img('sk_feather') };
 
 export class Hud {
   el: HTMLElement;
@@ -61,7 +58,7 @@ export class Hud {
       this.slots[id] = { el, cd, txt, lock, badge };
     };
     for (const id of SKILL_ORDER) mkSlot(id, SKILLS[id].keyHint, SKILL_GLYPH[id], SKILLS[id].name + ' — ' + SKILLS[id].desc);
-    mkSlot('flask', 'R', '<svg viewBox="0 0 40 40"><path d="M16 6 H24 V14 L30 24 Q 32 34 20 34 Q 8 34 10 24 L16 14 Z" fill="#1a2a3a" stroke="#9fd" stroke-width="1.5"/><path d="M11 25 Q 20 21 29 25 Q 31 33 20 33 Q 9 33 11 25Z" fill="#4ff0c8"/></svg>', 'Живая вода — лечит 60% здоровья. Заряды копятся за убийства.');
+    mkSlot('flask', 'R', img('sk_potion'), 'Живая вода — лечит 60% здоровья. Заряды копятся за убийства.');
 
     this.xpFill = h('div', { class: 'xp-fill' });
     this.xpText = h('div', { class: 'xp-text' });
@@ -140,6 +137,13 @@ export class Hud {
   }
 
   hurt() { this.hurtEl.classList.remove('on'); void this.hurtEl.offsetWidth; this.hurtEl.classList.add('on'); }
+
+  /** Встряхнуть ячейку навыка (навык ещё закрыт). */
+  flashLocked(id: string) {
+    const s = this.slots[id];
+    if (!s) return;
+    s.el.classList.remove('shake'); void s.el.offsetWidth; s.el.classList.add('shake');
+  }
 
   toast(msg: string, kind: 'info' | 'warn' | 'good' | 'loot' = 'info') {
     const t = h('div', { class: 'toast ' + kind }, msg);
