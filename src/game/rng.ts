@@ -1,0 +1,34 @@
+export type RNG = () => number;
+
+export function mulberry32(seed: number): RNG {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) | 0;
+    let t = Math.imul(a ^ (a >>> 15), 1 | a);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export const rnd = (a: number, b: number, r: RNG = Math.random) => a + (b - a) * r();
+export const rndInt = (a: number, b: number, r: RNG = Math.random) => a + Math.floor(r() * (b - a + 1));
+export const pick = <T>(arr: readonly T[], r: RNG = Math.random): T => arr[Math.floor(r() * arr.length)];
+export const chance = (p: number, r: RNG = Math.random) => r() < p;
+
+export function weighted<T>(entries: readonly (readonly [T, number])[], r: RNG = Math.random): T {
+  let total = 0;
+  for (const [, w] of entries) total += w;
+  let x = r() * total;
+  for (const [v, w] of entries) { x -= w; if (x <= 0) return v; }
+  return entries[entries.length - 1][0];
+}
+
+export function shuffle<T>(arr: T[], r: RNG = Math.random): T[] {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = Math.floor(r() * (i + 1));
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+export const uid = () => Math.random().toString(36).slice(2, 10) + Date.now().toString(36).slice(-4);
