@@ -33,6 +33,7 @@ export interface PlayerRt {
   healRate: number; healT: number;
   barrier: number; barrierIdle: number;
   unyieldCd: number; needleCd: number; postDashT: number;
+  frenzyT: number; churT: number;
   cd: Record<SkillId, number>;
   flask: number; flaskProg: number;
   bob: number; moving: boolean; trailT: number;
@@ -47,10 +48,11 @@ export interface TeleOpts {
   faint?: boolean; friendly?: boolean; swirl?: boolean;
 }
 interface Tele extends TeleOpts { t: number; cancelled: boolean; }
-interface Hazard { x: number; y: number; r: number; life: number; t: number; dps: number; kind: 'fire' | 'slow'; img: Img; tick: number; }
+interface Hazard { x: number; y: number; r: number; life: number; t: number; dps: number; kind: 'fire' | 'slow' | 'pfire'; img: Img; tick: number; }
+interface Chur { img: Img; glow: Img; x: number; y: number; t: number; zap: number; }
 interface Proj {
   active: boolean; img: Img; x: number; y: number; vx: number; vy: number; life: number; r: number; dmg: number;
-  owner: 'player' | 'enemy'; pierce: number; hit: Set<Target>; kind: string; source?: Enemy; crit: boolean;
+  owner: 'player' | 'enemy'; pierce: number; hit: Set<Target>; kind: string; source?: Enemy; crit: boolean; trail: number;
 }
 interface GroundItem { item: Item; x: number; y: number; img: Img; label: Phaser.GameObjects.Text; beam?: Img; t: number; }
 interface DmgNum { txt: Phaser.GameObjects.Text; t: number; active: boolean; vx: number; pop: number; }
@@ -73,6 +75,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
   player!: PlayerRt;
   enemies: Enemy[] = [];
   boss: Vodyanik | null = null;
+  churs: Chur[] = [];
   lightImg!: Img;
 
   private teles: Tele[] = [];
@@ -126,7 +129,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     this.state = this.registry.get('state') as GameState;
     this.enemies = []; this.teles = []; this.hazards = []; this.projs = []; this.grounds = []; this.dmgNums = [];
     this.bolts = []; this.timers = []; this.wisps = []; this.mushrooms = []; this.flashes = []; this.boss = null;
-    this.corpses = []; this.decor = []; this.cullT = 0; this.motes = []; this.hitStop = 0; this.lockedAt = {};
+    this.churs = []; this.corpses = []; this.decor = []; this.cullT = 0; this.motes = []; this.hitStop = 0; this.lockedAt = {};
     this.portal = null; this.chest = null; this.killedForClear = 0; this.totalForClear = 0; this.flowTile = -1;
     this.dotAcc.clear(); this.keys.clear(); this.leaving = false; this.gameTime = 0;
     this.d = computeDerived(this.state);
@@ -155,7 +158,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
       x: px, y: py, r: 13, hp: this.d.maxHp, mana: this.d.maxMana, dead: false, sprite, shadow, aura,
       aim: 0, attackT: 0, combo: 0, dashT: 0, dashVx: 0, dashVy: 0, charges: this.d.dashCharges, chargeT: 0,
       iframes: 0, invulnT: 0, slowT: 0, poisonDps: 0, poisonT: 0, healRate: 0, healT: 0,
-      barrier: this.d.flags.has('bereginaBarrier') ? 40 : 0, barrierIdle: 0, unyieldCd: 0, needleCd: 0, postDashT: 0,
+      barrier: this.d.flags.has('bereginaBarrier') ? 40 : 0, barrierIdle: 0, unyieldCd: 0, needleCd: 0, postDashT: 0, frenzyT: 0, churT: 3,
       cd: { staff: 0, dash: 0, thunder: 0, feather: 0 }, flask: 3, flaskProg: 0, bob: 0, moving: false, trailT: 0,
       pose: null, poseT: 0, poseDur: 0, dir: 'down',
     };
@@ -434,6 +437,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     this.enemies = this.enemies.filter((e) => !e.dead);
     this.updateProjectiles(dt);
     this.updateHazards(dt);
+    this.updateChurs(dt);
     this.updateTeles(dt);
     this.updateGround(dt);
     this.updateDmgNums(dt);
@@ -457,6 +461,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     p.unyieldCd = Math.max(0, p.unyieldCd - dt);
     p.needleCd = Math.max(0, p.needleCd - dt);
     p.postDashT = Math.max(0, p.postDashT - dt);
+    p.frenzyT = Math.max(0, p.frenzyT - dt);
     const dashCd = SKILLS.dash.cooldown * (1 - d.s.dashCdPct / 100);
     if (p.charges < d.dashCharges) {
       p.chargeT += dt;
@@ -464,7 +469,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     } else p.chargeT = 0;
     p.charges = Math.min(p.charges, d.dashCharges);
     p.mana = Math.min(d.maxMana, p.mana + (2 + d.s.manaRegen) * dt);
-    if (d.s.hpRegen > 0) p.hp = Math.min(d.maxHp, p.hp + d.s.hpRegen * dt);
+    if (d.s.hpRegen > 0 && !d.flags.has('koscheiBlood')) p.hp = Math.min(d.maxHp, p.hp + d.s.hpRegen * dt);
     if (p.healT > 0) { p.healT -= dt; p.hp = Math.min(d.maxHp, p.hp + p.healRate * dt); if (Math.random() < 0.3) this.emit.gold.explode(1, p.x + (Math.random() - 0.5) * 20, p.y - 10); }
     if (p.poisonT > 0) {
       p.poisonT -= dt;
@@ -490,11 +495,12 @@ export class GameScene extends Phaser.Scene implements GameHost {
         p.trailT -= dt;
         if (p.trailT <= 0) { p.trailT = 0.04; this.spawnHazard({ x: p.x, y: p.y, r: 30, life: 3, dps: 0, kind: 'slow' }); }
       }
-      if (p.dashT <= 0 && d.flags.has('postDashDmg')) p.postDashT = 1;
+      if (p.dashT <= 0 && d.flags.has('postDashDmg')) p.postDashT = 1.5;
       p.moving = true;
     } else if (mx || my) {
       const len = Math.hypot(mx, my);
       let sp = d.moveSpeed;
+      if (p.frenzyT > 0) sp *= 1.2;
       if (p.slowT > 0) sp *= 0.7;
       if (p.attackT > 0) sp *= 0.6;
       this.moveCircle(p, (mx / len) * sp * dt, (my / len) * sp * dt, p.r);
@@ -529,7 +535,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
   }
 
   // ================== Навыки ==================
-  private rollHit(mult: number, tags: { melee?: boolean; spell?: boolean; proj?: boolean; fire?: boolean }) {
+  private rollHit(mult: number, tags: { melee?: boolean; spell?: boolean; proj?: boolean; fire?: boolean; lightning?: boolean }) {
     const d = this.d;
     let base = d.weaponMin + Math.random() * (d.weaponMax - d.weaponMin);
     if (tags.melee) base += d.s.fireFlat;
@@ -538,9 +544,12 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (tags.spell) pct += d.s.spellPct;
     if (tags.proj) pct += d.s.projPct;
     if (tags.fire) pct += d.s.fireDmgPct;
+    if (tags.lightning) pct += d.s.lightningPct;
     let a = base * mult * (1 + pct / 100);
-    if (this.player.postDashT > 0) a *= 1.3;
-    const crit = Math.random() < d.critChance;
+    if (tags.melee && d.flags.has('chur')) a *= 0.7;
+    const post = this.player.postDashT > 0;
+    if (post) a *= 1.3;
+    const crit = d.critChance > 0 && Math.random() < d.critChance + (post ? 0.2 : 0);
     if (crit) a *= d.critMulti;
     return { amount: a, crit };
   }
@@ -548,6 +557,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
   private payCost(cost: number): boolean {
     const p = this.player;
     if (cost <= 0) return true;
+    cost = cost * Math.max(0.3, 1 - this.d.s.manaCostPct / 100) * (this.d.flags.has('perunVow') ? 1.5 : 1);
     if (this.d.flags.has('bloodMagic')) {
       if (p.hp <= cost + 1) { this.noResource('Мало здоровья'); return false; }
       p.hp -= cost; return true;
@@ -570,8 +580,9 @@ export class GameScene extends Phaser.Scene implements GameHost {
   private castStaff() {
     const p = this.player, d = this.d;
     if (p.attackT > 0 || p.dashT > 0) return;
-    p.attackT = SKILLS.staff.cooldown / (1 + d.s.atkSpeedPct / 100);
+    p.attackT = SKILLS.staff.cooldown / (1 + (d.s.atkSpeedPct + (p.frenzyT > 0 ? 20 : 0)) / 100);
     p.cd.staff = p.attackT;
+    if (d.flags.has('stribogWave')) this.windWave();
     p.combo++;
     p.pose = 'strike'; p.poseDur = p.poseT = Math.min(0.32, p.attackT);
     const circle = d.flags.has('staffCircle');
@@ -606,6 +617,54 @@ export class GameScene extends Phaser.Scene implements GameHost {
       this.emit.spark.explode(5, t.x, t.y - 14);
     }
     if (hits) { sfx.hit(); this.hitStop = Math.max(this.hitStop, hits >= 3 ? 0.06 : 0.035); if (hits >= 3) this.cameras.main.shake(70, 0.003); }
+  }
+
+  /** «Вихрь Стрибога»: воздушный серп вслед за ударом посохом. */
+  private windWave() {
+    const p = this.player;
+    const a = p.aim;
+    const h = this.rollHit(0.5, { melee: true });
+    const pr = this.getProj('slash');
+    Object.assign(pr, { x: p.x + Math.cos(a) * 30, y: p.y - 18 + Math.sin(a) * 30, vx: Math.cos(a) * 620, vy: Math.sin(a) * 620, life: 0.5, r: 16,
+      dmg: h.amount, crit: h.crit, owner: 'player', pierce: 2, kind: 'wind', source: undefined, trail: 0 });
+    pr.hit.clear();
+    pr.img.setTexture('slash').setBlendMode(Phaser.BlendModes.ADD).setTint(0x9fe8ff).setRotation(a).setVisible(true).setScale(0.55, 0.8);
+  }
+
+  /** «Чуров круг»: идол-чур встаёт рядом и бьёт молнией ближайших врагов. */
+  private updateChurs(dt: number) {
+    const p = this.player, d = this.d;
+    if (d.flags.has('chur') && !p.dead) {
+      p.churT -= dt;
+      if (p.churT <= 0 && this.targets().some((t) => Math.hypot(t.x - p.x, t.y - p.y) < 420)) {
+        p.churT = 9;
+        const x = p.x + (Math.random() - 0.5) * 60, y = p.y + 30;
+        const img = this.add.image(x, y, 'props', 'idol').setOrigin(0.5, 0.92).setScale(0.55).setDepth(y).setAlpha(0);
+        const glow = this.add.image(x, y, 'glowFeet').setTint(0xb9a6ff).setBlendMode(Phaser.BlendModes.ADD).setScale(1.6, 1.1).setDepth(2).setAlpha(0.7);
+        this.tweens.add({ targets: img, alpha: 1, y: { from: y + 20, to: y }, duration: 350, ease: 'Back.out' });
+        this.emit.bolt.explode(12, x, y - 20);
+        this.churs.push({ img, glow, x, y, t: 7, zap: 0.4 });
+      }
+    }
+    for (let i = this.churs.length - 1; i >= 0; i--) {
+      const c = this.churs[i];
+      c.t -= dt; c.zap -= dt;
+      c.glow.setAlpha(0.5 + Math.sin(this.gameTime * 6) * 0.2);
+      if (c.zap <= 0 && c.t > 0) {
+        c.zap = 1;
+        let best: Target | null = null, bd = 280;
+        for (const t of this.targets()) { const dd = Math.hypot(t.x - c.x, t.y - c.y); if (dd < bd) { bd = dd; best = t; } }
+        if (best) {
+          this.boltFx(c.x, c.y - 70, best.x, best.y - 16, 0xc8b8ff, 2);
+          const h = this.rollHit(0.8, { spell: true, lightning: true });
+          this.damage(best, h.amount, h.crit, {});
+        }
+      }
+      if (c.t <= 0) {
+        this.churs.splice(i, 1);
+        this.tweens.add({ targets: [c.img, c.glow], alpha: 0, duration: 400, onComplete: () => { c.img.destroy(); c.glow.destroy(); } });
+      }
+    }
   }
 
   private castDash() {
@@ -653,7 +712,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (this.state.level < SKILLS.thunder.unlockLevel) { this.lockedMsg('thunder'); return; }
     if (p.cd.thunder > 0) return;
     if (!this.payCost(SKILLS.thunder.mana)) return;
-    p.cd.thunder = SKILLS.thunder.cooldown;
+    p.cd.thunder = SKILLS.thunder.cooldown / (1 + d.s.castSpeedPct / 100);
     p.pose = 'cast'; p.poseDur = p.poseT = 0.35;
     const ptr = this.input.activePointer;
     let tx = ptr.x + this.camX, ty = ptr.y + this.camY;
@@ -661,7 +720,13 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (dd > maxR) { tx = p.x + ((tx - p.x) / dd) * maxR; ty = p.y + ((ty - p.y) / dd) * maxR; }
     const radius = 2.5 * TILE * (1 + d.s.aoePct / 100) * (d.flags.has('thunderRadius') ? 1.3 : 1);
     sfx.thunderCast();
-    this.addTele({ kind: 'circle', x: tx, y: ty, r: radius, dur: 0.6, color: 0x9fe8ff, friendly: true, onDone: () => {
+    this.thunderStrike(tx, ty, radius, 0.6, 1);
+    if (d.flags.has('perunVow')) this.thunderStrike(tx, ty, radius, 1.05, 0.7);
+  }
+
+  private thunderStrike(tx: number, ty: number, radius: number, delay: number, mult: number) {
+    const d = this.d;
+    this.addTele({ kind: 'circle', x: tx, y: ty, r: radius, dur: delay, color: 0x9fe8ff, friendly: true, faint: mult < 1, onDone: () => {
       sfx.thunder();
       this.boltFx(tx, ty - 420, tx, ty, 0xe8f6ff, 4);
       this.boltFx(tx + 30, ty - 380, tx, ty, 0xb0d8ff, 2);
@@ -673,14 +738,15 @@ export class GameScene extends Phaser.Scene implements GameHost {
       const hitSet = new Set<Target>();
       for (const t of this.targets()) {
         if (Math.hypot(t.x - tx, t.y - ty) > radius + t.r) continue;
-        const h = this.rollHit(SKILLS.thunder.dmgMult, { spell: true });
-        this.damage(t, h.amount, h.crit, { igniteChance: d.s.igniteChance / 100 });
+        const h = this.rollHit(SKILLS.thunder.dmgMult * mult, { spell: true, lightning: true });
+        this.damage(t, h.amount, h.crit, { igniteChance: d.s.igniteChance / 100, stun: d.flags.has('thunderStun') ? 0.8 : 0 });
         hitSet.add(t);
       }
-      if (d.flags.has('thunderChain') && hitSet.size) {
+      const chains = (d.flags.has('thunderChain') ? 2 : 0) + Math.round(d.s.thunderChains);
+      if (chains > 0 && hitSet.size) {
         const first = [...hitSet][0];
-        const h = this.rollHit(SKILLS.thunder.dmgMult * 0.6, { spell: true });
-        this.chainLightning(first.x, first.y, h.amount, hitSet, 2);
+        const h = this.rollHit(SKILLS.thunder.dmgMult * 0.6 * mult, { spell: true, lightning: true });
+        this.chainLightning(first.x, first.y, h.amount, hitSet, chains);
       }
     } });
   }
@@ -708,25 +774,27 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (this.state.level < SKILLS.feather.unlockLevel) { this.lockedMsg('feather'); return; }
     if (p.cd.feather > 0) return;
     if (!this.payCost(SKILLS.feather.mana)) return;
-    p.cd.feather = SKILLS.feather.cooldown / (1 + d.s.atkSpeedPct / 200);
+    p.cd.feather = SKILLS.feather.cooldown / (1 + d.s.atkSpeedPct / 200 + d.s.castSpeedPct / 100);
     const fan = d.flags.has('featherFan');
-    const angles = fan ? [-0.22, 0, 0.22] : [0];
+    const count = (fan ? 3 : 1) + Math.round(d.s.featherExtra);
+    const angles = Array.from({ length: count }, (_, i) => (i - (count - 1) / 2) * 0.2);
     p.pose = 'cast'; p.poseDur = p.poseT = 0.22;
     sfx.fire();
     for (const da of angles) {
       const a = p.aim + da;
-      const h = this.rollHit(SKILLS.feather.dmgMult * (fan ? 0.75 : 1), { spell: true, proj: true, fire: true });
+      const h = this.rollHit(SKILLS.feather.dmgMult * (count > 1 ? 0.75 : 1), { spell: true, proj: true, fire: true });
       const pr = this.getProj('feather');
       Object.assign(pr, { x: p.x + Math.cos(a) * 18, y: p.y - 20 + Math.sin(a) * 18, vx: Math.cos(a) * 560, vy: Math.sin(a) * 560, life: 0.95, r: 10,
         dmg: h.amount, crit: h.crit, owner: 'player', pierce: Math.round(d.s.pierce), kind: 'feather', source: undefined });
       pr.hit.clear();
-      pr.img.setTexture('props', 'featherfx').setBlendMode(Phaser.BlendModes.NORMAL).setRotation(a).setVisible(true).setScale(1.1);
+      pr.img.setTexture('props', 'featherfx').clearTint().setBlendMode(Phaser.BlendModes.NORMAL).setRotation(a).setVisible(true).setScale(1.1);
     }
   }
 
   private useFlask() {
     const p = this.player;
     if (p.dead || p.flask <= 0) return;
+    if (this.d.flags.has('koscheiBlood')) { this.noResource('Кощеева кровь: фляги не действуют'); return; }
     if (p.hp >= this.d.maxHp && p.poisonT <= 0) { this.noResource('Здоровье полное'); return; }
     p.flask--;
     p.healT = 1.5;
@@ -739,6 +807,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
   // ================== Урон ==================
   damage(t: Target, amount: number, crit: boolean, o: { stun?: number; igniteChance?: number; ignite?: number; color?: 'hit' | 'fire' }) {
     if (t.dead) return;
+    if (this.d.flags.has('svarog') && t.igniteActive()) amount *= 1.25;
     const dealt = t.takeHit(amount);
     if (dealt <= 0) return;
     this.dmgNumber(t.x, t.y - (t.isBoss ? 90 : 34), dealt, crit ? 'crit' : o.color ?? 'hit');
@@ -752,7 +821,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (d.s.leech > 0) this.player.hp = Math.min(d.maxHp, this.player.hp + dealt * d.s.leech / 100);
     if (o.stun) t.applyStun(o.stun);
     let ign = o.ignite ?? 0;
-    if (!ign && o.igniteChance && Math.random() < o.igniteChance) ign = dealt * 0.2 * (1 + d.s.fireDmgPct / 100);
+    if (!ign && ((o.igniteChance && Math.random() < o.igniteChance) || (crit && d.flags.has('critIgnite')))) ign = dealt * 0.2 * (1 + d.s.fireDmgPct / 100);
     if (ign) { t.applyIgnite(ign, 3); this.emit.fire.explode(4, t.x, t.y - 16); }
     if (t.hp <= 0) this.onTargetDeath(t);
   }
@@ -799,6 +868,8 @@ export class GameScene extends Phaser.Scene implements GameHost {
     const xpMul = this.zone.xpMult * (1 + 0.1 * (this.zoneLevel - 1)) * (1 + d.s.xpPct / 100) * (e.minion ? 0.4 : 1) * (selfDestruct ? 0.7 : 1);
     this.addXp(XP_REWARD[e.rarity] * xpMul);
     this.state.kills++;
+    if (d.s.lifeOnKill > 0 && !p.dead) p.hp = Math.min(d.maxHp, p.hp + d.s.lifeOnKill);
+    if (d.flags.has('wolfFrenzy')) p.frenzyT = 3;
     if (e.countsForClear) { this.killedForClear++; this.updateClear(); }
     p.flaskProg += e.rarity === 'rare' ? 8 : e.rarity === 'magic' ? 3 : 1;
     while (p.flaskProg >= 12) { p.flaskProg -= 12; if (p.flask < 3) p.flask++; else { p.flaskProg = 0; break; } }
@@ -837,6 +908,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (!o.dot && (p.iframes > 0 || p.invulnT > 0)) return 0;
     if (o.dot && p.invulnT > 0) return 0;
     if (o.source && !o.dot && d.s.missChance > 0 && Math.random() * 100 < d.s.missChance) { this.floatText(p.x, p.y - 50, 'Промах', '#cfcfcf'); return 0; }
+    if (!o.dot && d.evasion > 0 && Math.random() < d.evasion) { this.floatText(p.x, p.y - 50, 'Уклонение', '#9fe8ff'); return 0; }
     if (o.projectile && Math.random() * 100 < d.s.evadeProj) { this.floatText(p.x, p.y - 50, 'Уклонение', '#9fe8ff'); return 0; }
     let a = amount;
     if (o.kind === 'phys') a *= 1 - d.damageReduction;
@@ -1197,7 +1269,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
   private getProj(tex: string): Proj {
     let pr = this.projs.find((q) => !q.active);
     if (!pr) {
-      pr = { active: false, img: this.add.image(0, 0, tex).setDepth(9050).setBlendMode(Phaser.BlendModes.ADD), x: 0, y: 0, vx: 0, vy: 0, life: 0, r: 8, dmg: 0, owner: 'enemy', pierce: 0, hit: new Set(), kind: tex, crit: false };
+      pr = { active: false, img: this.add.image(0, 0, tex).setDepth(9050).setBlendMode(Phaser.BlendModes.ADD), x: 0, y: 0, vx: 0, vy: 0, life: 0, r: 8, dmg: 0, owner: 'enemy', pierce: 0, hit: new Set(), kind: tex, crit: false, trail: 0 };
       this.projs.push(pr);
     }
     pr.active = true;
@@ -1208,7 +1280,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     const pr = this.getProj(tex);
     Object.assign(pr, { x, y, vx, vy, life: 2.2, r: 8, dmg, owner: 'enemy', pierce: 0, kind: tex, source: src, crit: false });
     pr.hit.clear();
-    pr.img.setTexture(tex).setBlendMode(Phaser.BlendModes.ADD).setVisible(true).setRotation(Math.atan2(vy, vx)).setScale(1);
+    pr.img.setTexture(tex).clearTint().setBlendMode(Phaser.BlendModes.ADD).setVisible(true).setRotation(Math.atan2(vy, vx)).setScale(1);
     sfx.enemyShoot();
   }
 
@@ -1221,13 +1293,15 @@ export class GameScene extends Phaser.Scene implements GameHost {
       const outside = tx < 0 || ty < 0 || tx >= m.w || ty >= m.h;
       let kill = pr.life <= 0 || outside;
       if (!kill && pr.owner === 'player') {
-        if (Math.random() < 0.6) this.emit.fire.explode(1, pr.x, pr.y);
+        const isWind = pr.kind === 'wind';
+        if (!isWind && Math.random() < 0.6) this.emit.fire.explode(1, pr.x, pr.y);
+        if (!isWind && this.d.flags.has('burnGround')) { pr.trail -= dt; if (pr.trail <= 0) { pr.trail = 0.07; this.spawnHazard({ x: pr.x, y: pr.y + 18, r: 22, life: 2, dps: pr.dmg * 0.35, kind: 'pfire' }); } }
         for (const t of this.targets()) {
           if (pr.hit.has(t)) continue;
           if (Math.hypot(t.x - pr.x, t.y - (t.isBoss ? 40 : 18) - pr.y) > t.r + pr.r) continue;
           pr.hit.add(t);
-          this.damage(t, pr.dmg, pr.crit, { ignite: pr.dmg * 0.2 * (1 + this.d.s.fireDmgPct / 100) });
-          this.emit.fire.explode(8, pr.x, pr.y);
+          if (isWind) { this.damage(t, pr.dmg, pr.crit, {}); this.emit.spark.explode(4, pr.x, pr.y); }
+          else { this.damage(t, pr.dmg, pr.crit, { ignite: pr.dmg * 0.2 * (1 + this.d.s.fireDmgPct / 100) }); this.emit.fire.explode(8, pr.x, pr.y); }
           if (pr.pierce > 0) pr.pierce--; else { kill = true; break; }
         }
       } else if (!kill && pr.owner === 'enemy' && !p.dead) {
@@ -1245,10 +1319,10 @@ export class GameScene extends Phaser.Scene implements GameHost {
     }
   }
 
-  spawnHazard(o: { x: number; y: number; r: number; life: number; dps: number; kind: 'fire' | 'slow' }) {
+  spawnHazard(o: { x: number; y: number; r: number; life: number; dps: number; kind: 'fire' | 'slow' | 'pfire' }) {
     if (this.hazards.length > 160) return;
     const img = this.add.image(o.x, o.y, 'soft').setDepth(5).setBlendMode(Phaser.BlendModes.ADD)
-      .setTint(o.kind === 'fire' ? 0xff6a1a : 0x8fdcff).setScale((o.r * 2.4) / 64, (o.r * 1.6) / 64).setAlpha(o.kind === 'fire' ? 0.8 : 0.35);
+      .setTint(o.kind === 'slow' ? 0x8fdcff : o.kind === 'pfire' ? 0xffa030 : 0xff6a1a).setScale((o.r * 2.4) / 64, (o.r * 1.6) / 64).setAlpha(o.kind === 'slow' ? 0.35 : 0.8);
     this.hazards.push({ ...o, t: 0, img, tick: 0 });
   }
 
@@ -1258,8 +1332,11 @@ export class GameScene extends Phaser.Scene implements GameHost {
       const hz = this.hazards[i];
       hz.t += dt; hz.tick -= dt;
       const k = 1 - hz.t / hz.life;
-      hz.img.setAlpha((hz.kind === 'fire' ? 0.8 : 0.35) * Math.min(1, k * 2));
-      if (hz.kind === 'fire') {
+      hz.img.setAlpha((hz.kind === 'slow' ? 0.35 : 0.8) * Math.min(1, k * 2));
+      if (hz.kind === 'pfire') {
+        if (Math.random() < 0.08) this.emit.fire.explode(1, hz.x + (Math.random() - 0.5) * hz.r, hz.y - 6);
+        if (hz.tick <= 0) { hz.tick = 0.4; for (const t of this.targets()) if (Math.hypot(t.x - hz.x, t.y - hz.y) < hz.r + t.r) this.dot(t, hz.dps * 0.4, 'fire'); }
+      } else if (hz.kind === 'fire') {
         if (Math.random() < 0.1) this.emit.fire.explode(1, hz.x + (Math.random() - 0.5) * hz.r, hz.y);
         if (hz.tick <= 0 && Math.hypot(p.x - hz.x, p.y - hz.y) < hz.r + p.r * 0.5) { hz.tick = 0.4; this.hurtPlayer(hz.dps * 0.4, { kind: 'fire', dot: true, bossName: 'огненный след' }); }
       } else {

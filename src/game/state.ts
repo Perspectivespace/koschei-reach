@@ -1,6 +1,7 @@
 import type { EquipSlot, Item } from '../data/items';
 import type { SkillId } from '../data/skills';
 import { rollItem } from './loot';
+import { PASSIVE_BY_ID } from '../data/passives';
 
 export const INVENTORY_SIZE = 24;
 const SAVE_KEY = 'koschei-reach-save-v1';
@@ -54,6 +55,8 @@ export function loadGame(): GameState | null {
     const s = JSON.parse(raw) as GameState;
     if (s.version !== 1) return null;
     while (s.inventory.length < INVENTORY_SIZE) s.inventory.push(null);
+    // древо v3: узлы старого древа больше не существуют — очки возвращаются
+    if (s.passives.some((id) => !PASSIVE_BY_ID[id])) s.passives = [];
     return s;
   } catch { return null; }
 }

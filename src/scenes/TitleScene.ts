@@ -65,7 +65,7 @@ export class TitleScene extends Phaser.Scene {
       s.equipment.weapon = rollItem(6, 'rare', 'weapon');
       s.equipment.armor = makeUnique('beregina', 5);
       s.equipment.ring1 = rollItem(5, 'magic', 'ring');
-      s.passives = ['root_s1', 'root_s2', 'fire_s1', 'fire_s3', 'wind_s1', 'wind_s2'];
+      s.passives = ['thunder_e1', 'thunder_m1', 'thunder_m2', 'fire_e1', 'fire_m1', 'root_e1'];
       for (let i = 0; i < 5; i++) s.inventory[i] = rollItem(5, i % 2 ? 'magic' : 'rare');
       s.inventory[5] = makeUnique('igla', 6);
       if (mode === 'boss') s.mapIndex = 3;

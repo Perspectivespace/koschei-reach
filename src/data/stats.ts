@@ -5,13 +5,15 @@ export type StatKey =
   | 'dmgPct' | 'meleePct' | 'spellPct' | 'projPct' | 'fireDmgPct'
   | 'critChance' | 'critDmgPct' | 'atkSpeedPct' | 'igniteChance' | 'aoePct' | 'pierce'
   | 'dashCdPct' | 'evadeProj' | 'poisonRes' | 'resist' | 'dmgTakenPct'
-  | 'fireFlat' | 'manaOnHit' | 'leech' | 'xpPct' | 'itemFind' | 'stunChance' | 'missChance';
+  | 'fireFlat' | 'manaOnHit' | 'leech' | 'xpPct' | 'itemFind' | 'stunChance' | 'missChance'
+  | 'lightningPct' | 'castSpeedPct' | 'evasion' | 'manaCostPct' | 'featherExtra' | 'thunderChains' | 'lifeOnKill';
 
 // Особые эффекты (значимые/ключевые пассивки, уникальные предметы, улучшения навыков)
 export type Flag =
   | 'staffStun3' | 'unyielding' | 'igniteSpread' | 'bloodMagic' | 'postDashDmg'
   | 'extraDash' | 'dashSlowTrail' | 'koscheiNeedle' | 'perunChain' | 'bereginaBarrier'
-  | 'staffCircle' | 'thunderChain' | 'thunderRadius' | 'featherPierce' | 'featherFan';
+  | 'staffCircle' | 'thunderChain' | 'thunderRadius' | 'featherPierce' | 'featherFan'
+  | 'stribogWave' | 'burnGround' | 'thunderStun' | 'perunVow' | 'koscheiBlood' | 'leshyPath' | 'svarog' | 'chur' | 'critIgnite' | 'wolfFrenzy';
 
 export type StatBlock = Partial<Record<StatKey, number>>;
 
@@ -50,6 +52,13 @@ export const STAT_LABEL: Record<StatKey, (v: number) => string> = {
   itemFind: (v) => `${sg(v)}% к шансу выпадения предметов`,
   stunChance: (v) => `${sg(v)}% к шансу оглушить`,
   missChance: (v) => `Враги промахиваются на ${n(v)}% чаще`,
+  lightningPct: (v) => `${sg(v)}% к урону молнией`,
+  castSpeedPct: (v) => `${sg(v)}% к скорости чар`,
+  evasion: (v) => `${sg(v)}% к шансу уклониться от удара`,
+  manaCostPct: (v) => `${sg(-v)}% к стоимости навыков`,
+  featherExtra: (v) => `Жар-перо: ${sg(v)} перо`,
+  thunderChains: (v) => `Гром перекидывается на ${sg(v)} цели`,
+  lifeOnKill: (v) => `${sg(v)} здоровья за убийство`,
 };
 
 // Короткие названия для сравнения предметов
@@ -60,6 +69,7 @@ export const STAT_SHORT: Record<StatKey, string> = {
   atkSpeedPct: 'Скорость атаки', igniteChance: 'Шанс поджога', aoePct: 'Радиус', pierce: 'Пробитие', dashCdPct: 'Перезарядка рывка',
   evadeProj: 'Уклонение', poisonRes: 'Сопр. яду', resist: 'Сопр. стихиям', dmgTakenPct: 'Получаемый урон', fireFlat: 'Огн. урон',
   manaOnHit: 'Мана за удар', leech: 'Вампиризм', xpPct: 'Опыт', itemFind: 'Находка предметов', stunChance: 'Оглушение', missChance: 'Промахи врагов',
+  lightningPct: 'Молния %', castSpeedPct: 'Скорость чар', evasion: 'Уклонение от ударов', manaCostPct: 'Экономия маны', featherExtra: 'Доп. перья', thunderChains: 'Цепи грома', lifeOnKill: 'Здоровье за убийство',
 };
 
 // Чем меньше, тем лучше

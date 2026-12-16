@@ -45,7 +45,7 @@ export const ZONES: ZoneDef[] = [
       { name: 'Омут', fill: 0.49, size: 62, rooms: 7 },
     ],
     enemies: [ { id: 'upyr', w: 5 }, { id: 'anchutka', w: 2 }, { id: 'kikimora', w: 2 }, { id: 'mavka', w: 2 } ],
-    boss: { id: 'vodyanik', name: 'Водяник', hp: 2400, arena: 'Логово Водяника', xp: 600 },
+    boss: { id: 'vodyanik', name: 'Водяник', hp: 2800, arena: 'Логово Водяника', xp: 600 },
   },
   // Этап 4: акты II и III добавляются данными + новыми поведениями врагов/боссов
   {

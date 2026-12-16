@@ -111,15 +111,11 @@ button { font-family: inherit; }
 .cmp-sum b { color: #fff; }
 
 /* ===== Древо ===== */
-.tree { left: 50%; top: 22px; transform: translateX(-50%); width: 940px; }
+
 .tree-head { display: flex; justify-content: space-between; align-items: center; font-size: 14px; color: var(--muted); }
 .tree-head b { color: #fff; font-size: 16px; } .tree-head b.hl { color: var(--gold2); }
-.tree-svg svg { width: 100%; height: 470px; display: block; }
-.tl { stroke: #2a3330; stroke-width: 3; } .tl.on { stroke-width: 4; }
-.node circle, .node rect { fill: #0c1214; stroke-width: 2.5; opacity: .55; cursor: default; transition: opacity .15s; }
-.node.on circle, .node.on rect { opacity: 1; filter: drop-shadow(0 0 6px currentColor); }
-.node.can circle, .node.can rect { opacity: 1; cursor: pointer; animation: canpulse 1.4s infinite; }
-@keyframes canpulse { 50% { stroke-width: 4.5; } }
+
+
 .node-label { fill: #cfc6ad; font-size: 12px; text-anchor: middle; pointer-events: none; }
 .branch-label { font-size: 15px; text-anchor: middle; letter-spacing: 3px; text-transform: uppercase; }
 .upgrades { border-top: 1px solid #3a3222; margin-top: 6px; padding-top: 4px; }
@@ -229,3 +225,73 @@ html, body, button, #ui, .card, .tooltip { font-size-adjust: 0.56; letter-spacin
 .zone-map { font-size: 22px; }
 .node-label { font-size-adjust: 0.56; font-size: 16px; font-weight: 600; }
 .branch-label { font-size: 20px; }
+
+
+/* ===== Древо волхва v3 ===== */
+.tree { left: 14px; top: 10px; width: 1252px; height: 700px; box-sizing: border-box; display: flex; flex-direction: column; padding: 10px 14px; }
+.tree .panel-title { margin-bottom: 6px; }
+.tree-head { margin-bottom: 6px; }
+.tree-btns { display: flex; gap: 8px; }
+.tree-hint { color: #7d766a; font-size: 14px; margin-left: 6px; }
+.tree-view { position: relative; margin-top: 2px; flex: 1; min-height: 0; overflow: hidden; border: 2px solid #3a2a18; box-shadow: inset 0 0 0 2px #000, inset 0 0 80px #000;
+  background: #0a0806; cursor: grab; user-select: none; }
+.tree-view.grabbing { cursor: grabbing; }
+.tree-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.deco-ring { fill: none; stroke: #6b5232; stroke-opacity: .32; stroke-width: 3; }
+.deco-ring.thin { stroke-width: 1.2; stroke-opacity: .25; }
+.deco-ring.dash { stroke-dasharray: 3 14; stroke-width: 5; stroke-opacity: .3; }
+.deco-ray { stroke: #6b5232; stroke-opacity: .14; stroke-width: 2; stroke-dasharray: 2 10; }
+.tl-base { fill: none; stroke: #090705; stroke-width: 9; stroke-linecap: round; }
+.tl-in { fill: none; stroke: #3d3326; stroke-width: 3.5; stroke-linecap: round; transition: stroke .2s; }
+.tl.half .tl-in { stroke: #6e5a3a; }
+.tl.on .tl-in { stroke-width: 5; filter: drop-shadow(0 0 4px currentColor); stroke-dasharray: 10 6; animation: tlflow 1.2s linear infinite; }
+.tl.on { color: #f2d24b; }
+.tl.preview .tl-in { stroke: #f2d24b !important; stroke-width: 5; stroke-dasharray: 6 6; animation: tlflow .6s linear infinite; }
+@keyframes tlflow { to { stroke-dashoffset: -32; } }
+.node { cursor: pointer; }
+.node .n-glow { fill: var(--c); opacity: 0; transition: opacity .2s; filter: blur(7px); }
+.node.on .n-glow { opacity: .45; }
+.node.can .n-glow { opacity: .22; animation: npulse 1.6s ease-in-out infinite; }
+.node .n-rim { fill: #0a0806; stroke: url(#iron); stroke-width: 3; }
+.node.on .n-rim, .node.adj .n-rim { stroke: url(#bronze); }
+.node .n-core { fill: #15110c; stroke: #000; stroke-width: 1.5; }
+.node .n-dot { fill: #3a3226; }
+.node.on .n-core { fill: var(--c); fill-opacity: .35; }
+.node.on .n-dot { fill: var(--c); filter: drop-shadow(0 0 3px var(--c)); }
+.node.adj .n-dot { fill: #8d7448; }
+.node .n-ring { fill: none; stroke: #000; stroke-width: 2.5; }
+.node.on .n-ring { stroke: var(--c); stroke-width: 2.5; }
+.node .n-notch { fill: url(#iron); stroke: #000; stroke-width: 1; }
+.node.on .n-notch, .node.adj .n-notch { fill: url(#bronze); }
+.node .n-star { fill: #1a130c; stroke: url(#iron); stroke-width: 3; stroke-linejoin: round; }
+.node.on .n-star, .node.adj .n-star { stroke: url(#bronze); }
+.node.on .n-star { fill: #2a1d10; }
+.node .n-icon { filter: grayscale(.85) brightness(.45); transition: filter .2s; image-rendering: pixelated; }
+.node.adj .n-icon { filter: grayscale(.25) brightness(.8); }
+.node.on .n-icon { filter: none; }
+.node.k-start .n-icon { filter: none; }
+.node.k-start .n-rim { stroke: url(#bronze); stroke-width: 4; }
+.node.locked { opacity: .9; }
+.node:hover .n-rim, .node.preview .n-rim, .node:hover .n-star, .node.preview .n-star { stroke: #f2d24b; }
+.node:hover .n-glow, .node.preview .n-glow { opacity: .35; fill: #f2d24b; }
+.node.preview .n-icon { filter: grayscale(0) brightness(.9); }
+.node.pop { animation: npop .55s ease-out; transform-box: fill-box; }
+.node.pop .n-glow { animation: nflash .8s ease-out; }
+@keyframes npulse { 50% { opacity: .5; } }
+@keyframes nflash { 0% { opacity: 1; fill: #fff6c8; } 100% { opacity: .45; } }
+@keyframes npop { 0% { filter: brightness(2.5); } 100% { filter: none; } }
+.node-label { fill: #b9ad90; text-anchor: middle; pointer-events: none; font-family: Handjet, monospace; font-weight: 600; paint-order: stroke; stroke: #000; stroke-width: .25em; stroke-linejoin: round; }
+.node-label.ks { fill: #e8c980; font-family: Tiny5, monospace; font-weight: 400; letter-spacing: .04em; }
+.node-label.on { fill: #fff3d0; }
+.branch-label { text-anchor: middle; font-family: Tiny5, monospace; letter-spacing: .15em; text-transform: uppercase; paint-order: stroke; stroke: #000; stroke-width: .22em; }
+.branch-icon { image-rendering: pixelated; }
+.tree .upgrades { position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; padding: 8px 10px; background: #0a0806f2; border: 2px solid #5a4528; box-shadow: 0 0 0 2px #000, 0 -6px 30px #000; cursor: default; }
+.tree .upgrades.hidden { display: none; }
+.btn.on { border-color: var(--gold2); color: #fff; }
+.tree .up-locked { padding: 4px 0; }
+.tree-card { max-width: 300px; }
+.tree-card.k-keystone { border-color: #b08442; box-shadow: 0 0 0 2px #000, 0 0 22px #b0844255, 0 8px 26px #000; }
+.tree-card .card-aff { color: #b8c8ff; font-size: 15px; }
+.tree-card .card-lore { font-size: 14px; }
+.tree-foot { font-size: 14px; }
+.tf-ok { color: #7ee07e; } .tf-no { color: #ff7a6a; }
