@@ -89,7 +89,7 @@ export class PassiveTreeUI {
 
   private vw() { return this.view.clientWidth || 1200; }
   private vh() { return this.view.clientHeight || 480; }
-  private minK() { return Math.min(this.vw() / 1300, this.vh() / 1250); }
+  private minK() { return Math.min(this.vw() / 1420, this.vh() / 1460); }
   private toTree(sx: number, sy: number) { return { x: (sx - this.vw() / 2) / this.k + this.cx, y: (sy - this.vh() / 2) / this.k + this.cy }; }
   private fit() { this.k = this.minK(); this.cx = 0; this.cy = 0; this.applyCam(); }
 
@@ -108,10 +108,10 @@ export class PassiveTreeUI {
     }
     for (const b of this.titles) {
       const fs = (22 * z) / this.k, is = (38 * z) / this.k;
-      const tw = fs * 0.62 * b.len;
-      b.t.setAttribute('font-size', fs.toFixed(1)); b.t.setAttribute('x', (b.x + is * 0.35).toFixed(1)); b.t.setAttribute('y', (b.y + fs * 0.35).toFixed(1));
+      const top = b.y - (is + fs * 1.1) / 2;
+      b.t.setAttribute('font-size', fs.toFixed(1)); b.t.setAttribute('x', b.x.toFixed(1)); b.t.setAttribute('y', (top + is + fs * 0.95).toFixed(1));
       b.img.setAttribute('width', is.toFixed(1)); b.img.setAttribute('height', is.toFixed(1));
-      b.img.setAttribute('x', (b.x - tw / 2 - is * 0.85).toFixed(1)); b.img.setAttribute('y', (b.y - is / 2).toFixed(1));
+      b.img.setAttribute('x', (b.x - is / 2).toFixed(1)); b.img.setAttribute('y', top.toFixed(1));
     }
     this.view.style.backgroundPosition = (50 - this.cx * 0.02) + '% ' + (50 - this.cy * 0.02) + '%';
   }
@@ -239,8 +239,10 @@ export class PassiveTreeUI {
 
     // ---- подписи веток
     for (const b of BRANCHES) {
-      const a = ((BRANCH_ANGLE[b] + 13) * Math.PI) / 180;
-      const rx = Math.cos(a) * 575, ry = Math.sin(a) * 575;
+      // подпись стихии — точно на полюсе ветки, на оси её ключевого узла
+      const a = (BRANCH_ANGLE[b] * Math.PI) / 180;
+      const pr = Math.sin(a) > 0.5 ? 668 : 615; // снизу — ниже подписи ключевого узла
+      const rx = Math.round(Math.cos(a) * pr), ry = Math.round(Math.sin(a) * pr);
       const g = el('g', { class: 'branch-title' }, cam);
       const img = el('image', { href: iconUrl(BRANCH_ICON[b]), class: 'branch-icon' }, g);
       const t = el('text', { class: 'branch-label', fill: BRANCH_COLOR[b] }, g);
