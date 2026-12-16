@@ -31,6 +31,9 @@ export class Hud {
   private mmMap: MapData | null = null;
   private ptsBadge: HTMLElement;
   private hurtEl: HTMLElement;
+  private objEl: HTMLElement; private buffEl: HTMLElement; private bossTrack!: HTMLElement;
+  bossGoal = 'Победи Водяника';
+  private buffKey = '';
   private lastText = 0;
   onButton: (b: 'inv' | 'tree' | 'menu') => void = () => {};
 
@@ -85,10 +88,13 @@ export class Hud {
     this.banner = h('div', { class: 'banner' });
     this.bossName = h('div', { class: 'boss-name' });
     this.bossFill = h('div', { class: 'boss-fill' });
-    this.bossEl = h('div', { class: 'bossbar hidden' }, this.bossName, h('div', { class: 'boss-track' }, this.bossFill, h('div', { class: 'boss-mark', style: 'left:60%' }), h('div', { class: 'boss-mark', style: 'left:25%' })));
+    this.bossTrack = h('div', { class: 'boss-track' }, this.bossFill, h('div', { class: 'boss-mark', style: 'left:60%' }), h('div', { class: 'boss-mark', style: 'left:25%' }));
+    this.bossEl = h('div', { class: 'bossbar hidden' }, this.bossName, this.bossTrack);
+    this.objEl = h('div', { class: 'objective hidden' });
+    this.buffEl = h('div', { class: 'buffs' });
     this.hurtEl = h('div', { class: 'hurt' });
 
-    this.el = h('div', { class: 'hud hidden' }, this.hurtEl, zone, right, this.bossEl, this.toasts, this.banner, hp.el, mp.el, h('div', { class: 'bottom-center' }, bar, xp));
+    this.el = h('div', { class: 'hud hidden' }, this.hurtEl, zone, right, this.bossEl, this.toasts, this.banner, this.objEl, hp.el, mp.el, h('div', { class: 'bottom-center' }, this.buffEl, bar, xp));
     root.append(this.el);
   }
 
@@ -132,8 +138,36 @@ export class Hud {
   setZone(act: string, map: string) { this.zoneEl.textContent = act; this.mapEl.textContent = map; }
   setClear(frac: number, portal: boolean, boss: boolean) {
     this.clearFill.style.width = `${Math.min(100, frac * 100)}%`;
-    this.clearEl.textContent = boss ? 'Победи Водяника' : portal ? `Зачищено ${Math.round(frac * 100)}% · портал открыт` : `Зачищено ${Math.round(frac * 100)}% · портал с 70%`;
+    this.clearEl.textContent = boss ? this.bossGoal : portal ? `Зачищено ${Math.round(frac * 100)}% · портал открыт` : `Зачищено ${Math.round(frac * 100)}% · портал с 70%`;
     this.clearEl.parentElement!.classList.toggle('boss', boss);
+  }
+
+  /** Цель события (засада, обряд) под панелью зоны. */
+  setObjective(text: string | null) {
+    this.objEl.classList.toggle('hidden', !text);
+    if (text && this.objEl.textContent !== text) this.objEl.textContent = text;
+  }
+  /** Значки временных усилений над панелью навыков. */
+  setBuffs(list: { id: string; icon: string; name: string; desc: string; t: number }[]) {
+    const key = list.map((b) => b.id + Math.ceil(b.t)).join(',');
+    if (key === this.buffKey) return;
+    this.buffKey = key;
+    this.buffEl.innerHTML = '';
+    for (const b of list) {
+      this.buffEl.append(h('div', { class: 'buff', title: b.name + ' — ' + b.desc }, h('img', { src: iconUrl(b.icon), alt: '' }), h('span', {}, String(Math.ceil(b.t)))));
+    }
+  }
+  /** Смена значка навыка после развилки (вьюга, чур). */
+  setSkill(id: string, icon: string, title: string) {
+    const s = this.slots[id];
+    if (!s) return;
+    const ic = s.el.querySelector('.slot-icon');
+    if (ic) ic.innerHTML = img(icon);
+    s.el.title = title;
+  }
+  setBossMarks(fracs: number[]) {
+    for (const m of [...this.bossTrack.querySelectorAll('.boss-mark')]) m.remove();
+    for (const f of fracs) this.bossTrack.append(h('div', { class: 'boss-mark', style: 'left:' + Math.round(f * 100) + '%' }));
   }
 
   hurt() { this.hurtEl.classList.remove('on'); void this.hurtEl.offsetWidth; this.hurtEl.classList.add('on'); }

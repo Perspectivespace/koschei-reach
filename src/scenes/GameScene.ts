@@ -2,13 +2,15 @@ import Phaser from 'phaser';
 import { RARITY_COLOR, RARITY_HEX, TILE, VIEW_H, VIEW_W } from '../data/constants';
 import { ENEMIES, RARE_EPITHETS, type EnemyId } from '../data/enemies';
 import type { Item } from '../data/items';
-import type { ModId } from '../data/modifiers';
-import { SKILLS, type SkillId } from '../data/skills';
+import { MODIFIERS, type ModId } from '../data/modifiers';
+import { World } from '../game/World';
+import type { BossLike } from '../entities/types';
+import { SKILLS, SKILL_ALT, skillDef, skillIcon, type SkillId } from '../data/skills';
 import { XP_REWARD, xpToNext } from '../data/xp';
 import { ZONES, type ZoneDef } from '../data/zones';
 import { Enemy, type EnemyRarity } from '../entities/Enemy';
 import type { Target } from '../entities/types';
-import { Vodyanik } from '../entities/Vodyanik';
+import { makeBoss } from '../entities/bosses';
 import { sfx } from '../game/audio';
 import { makeUnique, rollDrops, rollItem } from '../game/loot';
 import { bfs, generateArena, generateMap, type MapData } from '../game/mapgen';
@@ -16,7 +18,7 @@ import { pick, rndInt, shuffle, weighted } from '../game/rng';
 import { addToInventory, passivePointsFree, saveGame, type GameState } from '../game/state';
 import { computeDerived, type Derived } from '../game/stats';
 import { renderMapCanvas } from '../gfx/mapRender';
-import { ENEMY_CORPSE_FRAME, HERO_DIRS, HERO_FRAMES, ORIGIN_Y, itemIcon, type HeroDir } from '../gfx/assets';
+import { ENEMY_CORPSE_FRAME, HERO_DIRS, HERO_FRAMES, ORIGIN_Y, itemIcon, sheetOrigin, type HeroDir } from '../gfx/assets';
 import type { GameHost } from '../ui/host';
 import { UI } from '../ui/UI';
 
@@ -48,11 +50,12 @@ export interface TeleOpts {
   faint?: boolean; friendly?: boolean; swirl?: boolean;
 }
 interface Tele extends TeleOpts { t: number; cancelled: boolean; }
-interface Hazard { x: number; y: number; r: number; life: number; t: number; dps: number; kind: 'fire' | 'slow' | 'pfire'; img: Img; tick: number; }
-interface Chur { img: Img; glow: Img; x: number; y: number; t: number; zap: number; }
+export type HazardKind = 'fire' | 'slow' | 'pfire' | 'frost';
+interface Hazard { x: number; y: number; r: number; life: number; t: number; dps: number; kind: HazardKind; img: Img; tick: number; }
+interface Chur { img: Img; glow: Img; x: number; y: number; t: number; zap: number; totem?: boolean; fire?: boolean; }
 interface Proj {
   active: boolean; img: Img; x: number; y: number; vx: number; vy: number; life: number; r: number; dmg: number;
-  owner: 'player' | 'enemy'; pierce: number; hit: Set<Target>; kind: string; source?: Enemy; crit: boolean; trail: number;
+  owner: 'player' | 'enemy'; pierce: number; hit: Set<Target>; kind: string; source?: Enemy; crit: boolean; trail: number; bname?: string;
 }
 interface GroundItem { item: Item; x: number; y: number; img: Img; label: Phaser.GameObjects.Text; beam?: Img; t: number; }
 interface DmgNum { txt: Phaser.GameObjects.Text; t: number; active: boolean; vx: number; pop: number; }
@@ -74,7 +77,15 @@ export class GameScene extends Phaser.Scene implements GameHost {
   isBossMap = false;
   player!: PlayerRt;
   enemies: Enemy[] = [];
-  boss: Vodyanik | null = null;
+  boss: BossLike | null = null;
+  world!: World;
+  /** Акт, чьи враги/текстуры на карте (в Пределах Нави — по кругу). */
+  act = 1;
+  /** Номер предела Нави (0 — сюжет). */
+  endless = 0;
+  endlessMods = new Set<string>();
+  /** Откуда пришёл текущий удар — для щита дружинника. */
+  hitFrom: 'melee' | 'proj' | 'aoe' = 'aoe';
   churs: Chur[] = [];
   lightImg!: Img;
 
@@ -106,10 +117,10 @@ export class GameScene extends Phaser.Scene implements GameHost {
   private killedForClear = 0;
   private portal: Img | null = null;
   private portalPos = { x: 0, y: 0 };
-  private portalKind: 'next' | 'victory' = 'next';
+  private portalKind: 'next' | 'victory' | 'act' | 'endless' = 'next';
   private chest: Img | null = null;
   private chestPos = { x: 0, y: 0 };
-  private gameTime = 0;
+  gameTime = 0;
   private camX = 0; private camY = 0;
   private fullToastT = 0;
   private killerName = '';
@@ -133,17 +144,22 @@ export class GameScene extends Phaser.Scene implements GameHost {
     this.portal = null; this.chest = null; this.killedForClear = 0; this.totalForClear = 0; this.flowTile = -1;
     this.dotAcc.clear(); this.keys.clear(); this.leaving = false; this.gameTime = 0;
     this.d = computeDerived(this.state);
-    this.zone = ZONES[this.state.act - 1];
-    this.isBossMap = this.state.mapIndex >= this.zone.maps.length;
-    this.zoneLevel = this.zone.levelBase + this.state.mapIndex + this.state.tier * 4;
+    const st0 = this.state;
+    this.endless = st0.endless;
+    this.act = this.endless ? ((this.endless - 1) % 3) + 1 : st0.act;
+    this.zone = ZONES[this.act - 1];
+    this.endlessMods = new Set(this.endless ? endlessMods(this.endless) : []);
+    this.isBossMap = this.endless ? st0.mapIndex >= 2 : st0.mapIndex >= this.zone.maps.length;
+    this.zoneLevel = this.endless ? 14 + this.endless * 2 + st0.mapIndex : this.zone.levelBase + st0.mapIndex + st0.tier * 4;
     const seed = (Math.random() * 1e9) | 0;
-    this.map = this.isBossMap ? generateArena(seed) : generateMap(this.zone.maps[this.state.mapIndex], seed, rndInt(10, 12));
+    const mapDef = this.zone.maps[Math.min(st0.mapIndex, this.zone.maps.length - 1)];
+    this.map = this.isBossMap ? generateArena(seed) : generateMap(mapDef, seed, rndInt(10, 12) + (this.endlessMods.has('swarm') ? 3 : 0));
     const m = this.map;
     this.flow = new Int16Array(m.w * m.h);
     this.explored = new Uint8Array(m.w * m.h);
 
     if (this.textures.exists('mapbg')) this.textures.remove('mapbg');
-    this.textures.addCanvas('mapbg', renderMapCanvas(m, this.zone.palette));
+    this.textures.addCanvas('mapbg', renderMapCanvas(m, this.zone.palette, this.act));
     this.add.image(0, 0, 'mapbg').setOrigin(0).setDepth(0);
 
     this.lightImg = this.make.image({ key: 'light', add: false });
@@ -169,12 +185,17 @@ export class GameScene extends Phaser.Scene implements GameHost {
     this.slash = this.add.image(0, 0, 'slash').setDepth(9030).setBlendMode(Phaser.BlendModes.ADD).setVisible(false);
     this.makeEmitters();
 
+    this.world = new World(this);
     if (this.isBossMap) {
       const c = { x: m.exit.x * TILE + 16, y: m.exit.y * TILE };
-      this.boss = new Vodyanik(this, c.x, c.y, Math.round(this.zone.boss.hp * (1 + 0.6 * this.state.tier)), this.zoneLevel);
+      const hpMul = this.endless ? 1.6 + 0.35 * this.endless : 1 + 0.6 * this.state.tier;
+      this.boss = makeBoss(this, this.act, c.x, c.y, Math.round(this.zone.boss.hp * hpMul), this.zoneLevel);
+      UI.hud.bossGoal = 'Победи: ' + this.zone.boss.name;
+      UI.hud.setBossMarks(this.boss.marks ?? [0.6, 0.25]);
       this.later(1.6, () => this.boss?.rise());
     } else {
       this.spawnPacks();
+      this.world.setup();
       if (m.chest) {
         this.chestPos = { x: (m.chest.x + 0.5) * TILE, y: (m.chest.y + 0.5) * TILE };
         this.chest = this.add.image(this.chestPos.x, this.chestPos.y, 'props', 'chest').setOrigin(0.5, 0.85).setDepth(this.chestPos.y);
@@ -215,16 +236,27 @@ export class GameScene extends Phaser.Scene implements GameHost {
       else this.openPause();
     };
     UI.hud.setMinimap(m);
-    const mapName = this.isBossMap ? this.zone.boss.arena : this.zone.maps[this.state.mapIndex].name;
-    const tierTxt = this.state.tier > 0 ? ` · круг ${this.state.tier + 1}` : '';
-    UI.hud.setZone(`${this.zone.subtitle} · ${this.zone.name}${tierTxt}`, `${mapName} · ур. зоны ${this.zoneLevel}`);
-    UI.hud.showBanner(mapName, `${this.zone.subtitle} · ${this.zone.name}`);
+    const mapName = this.isBossMap ? this.zone.boss.arena : mapDef.name;
+    const tierTxt = this.endless ? '' : this.state.tier > 0 ? ` · круг ${this.state.tier + 1}` : '';
+    const zoneTitle = this.endless ? `Пределы Нави · предел ${this.endless}` : `${this.zone.subtitle} · ${this.zone.name}${tierTxt}`;
+    UI.hud.setZone(zoneTitle, `${mapName} · ур. зоны ${this.zoneLevel}`);
+    UI.hud.showBanner(mapName, zoneTitle);
+    if (this.endless && this.state.mapIndex === 0) {
+      const mods = [...this.endlessMods].map((k) => ENDLESS_MODS[k].name + ' — ' + ENDLESS_MODS[k].desc);
+      this.later(2.2, () => { for (const t of mods) UI.hud.toast(t, 'warn'); });
+    }
+    for (const id of ['thunder', 'feather'] as SkillId[]) {
+      const def = skillDef(this.state, id);
+      UI.hud.setSkill(id, skillIcon(this.state, id), def.name + ' — ' + def.desc);
+      if (this.state.level >= def.unlockLevel && !this.state.choices[id]) this.later(1.2, () => this.offerSkillChoice(id));
+    }
+    UI.hud.setObjective(null);
     UI.hud.boss(null);
     this.updateClear();
     sfx.startAmbient();
     saveGame(this.state);
 
-    (window as unknown as { KR: unknown }).KR = { scene: this, state: this.state, loot: { rollItem, makeUnique } };
+    (window as unknown as { KR: unknown }).KR = { scene: this, state: this.state, world: this.world, loot: { rollItem, makeUnique } };
     this.game.events.emit('kr-ready');
   }
 
@@ -241,8 +273,11 @@ export class GameScene extends Phaser.Scene implements GameHost {
     const startX = m.start.x, startY = m.start.y;
     const rnd = Math.random;
     const pickF = (arr: string[]) => arr[Math.floor(rnd() * arr.length)];
+    const A = this.act;
     const prop = (x: number, y: number, frame: string, depth: number, scale = 1, oy = 0.92) => {
-      const im = this.add.image(x, y, 'props', frame).setOrigin(0.5, oy).setDepth(depth).setScale(scale).setFlipX(rnd() < 0.5);
+      const [atlas, fr] = frame.includes(':') ? frame.split(':') : ['props', frame];
+      const im = this.add.image(x, y, atlas, fr).setOrigin(0.5, oy).setDepth(depth).setScale(atlas === 'props2' ? scale * 0.9 : scale).setFlipX(rnd() < 0.5);
+      if (A === 3 && fr.startsWith('tree')) im.setTint(0x9a9090);
       this.decor.push(im);
       return im;
     };
@@ -263,18 +298,22 @@ export class GameScene extends Phaser.Scene implements GameHost {
         const nb = near(x, y);
         if (nb < 9) {
           if (rnd() < 0.2) prop(wx, wy + 6, pickF(['reeds1', 'reeds2', 'reeds3']), wy + 6, 0.85 + rnd() * 0.35);
-          else if (rnd() < 0.03 && trees < 60) { trees++; prop(wx, wy + 14, pickF(['tree1', 'tree2', 'tree3']), wy + 14, 0.8 + rnd() * 0.3, 0.95).setTint(0xa8b0a8); }
+          else if (rnd() < 0.03 && trees < 60) { trees++; prop(wx, wy + 14, pickF(A === 2 ? ['props2:fir', 'props2:birch', 'tree1'] : ['tree1', 'tree2', 'tree3']), wy + 14, 0.8 + rnd() * 0.3, 0.95).setTint(A === 3 ? 0x8a8080 : 0xa8b0a8); }
         } else if (rnd() < 0.04) prop(wx, wy, pickF(['lily1', 'lily2', 'lily3']), 3, 0.9 + rnd() * 0.3, 0.5).setAlpha(0.9);
         continue;
       }
       if (nearStart) continue;
       const nb = near(x, y);
       // Крупные препятствия (деревья, валуны, руины, идолы) занимают клетку: у них есть коллизия и их обходят враги
-      if (!this.isBossMap && nb === 0 && rnd() < 0.014 && far(x, y, m.exit, 3) && far(x, y, m.chest, 2) && isolated(x, y)) {
+      if (!this.isBossMap && nb === 0 && rnd() < (A === 2 ? 0.024 : A === 3 ? 0.018 : 0.014) && far(x, y, m.exit, 3) && far(x, y, m.chest, 2) && isolated(x, y)) {
         const k = rnd();
-        const frame = k < 0.5 ? pickF(['tree1', 'tree2', 'tree3']) : k < 0.72 ? pickF(['rock1', 'rock2']) : k < 0.84 ? 'ruin' : k < 0.93 ? 'idol' : 'horseskull';
+        const frame = A === 2
+          ? (k < 0.68 ? pickF(['props2:fir', 'props2:fir', 'props2:birch', 'tree1', 'tree3']) : k < 0.84 ? pickF(['rock1', 'rock2']) : k < 0.92 ? 'idol' : 'horseskull')
+          : A === 3
+            ? (k < 0.28 ? 'props2:gravestone' : k < 0.46 ? 'props2:golubets' : k < 0.58 ? 'props2:skullpole' : k < 0.68 ? 'props2:runestone' : k < 0.84 ? 'tree2' : pickF(['rock1', 'ruin']))
+            : (k < 0.5 ? pickF(['tree1', 'tree2', 'tree3']) : k < 0.72 ? pickF(['rock1', 'rock2']) : k < 0.84 ? 'ruin' : k < 0.93 ? 'idol' : 'horseskull');
         const cx = (x + 0.5) * TILE, cy = (y + 0.5) * TILE + 10;
-        const isTree = frame.startsWith('tree');
+        const isTree = frame.startsWith('tree') || frame.includes('fir') || frame.includes('birch');
         prop(cx, cy, frame, cy, isTree ? 0.9 + rnd() * 0.25 : 1, 0.95);
         m.grid[i] = 2;
         continue;
@@ -282,7 +321,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
       if (nb > 0 && rnd() < 0.1) prop(wx, wy, pickF(['reeds1', 'reeds2', 'grass']), wy, 0.8 + rnd() * 0.3);
       else if (rnd() < 0.04) prop(wx, wy, 'grass', wy, 0.7 + rnd() * 0.4);
       else if (rnd() < 0.006) { prop(wx, wy, 'mushrooms', wy, 0.8 + rnd() * 0.3); this.mushrooms.push({ x: wx, y: wy - 10 }); }
-      else if (rnd() < 0.006) prop(wx, wy, 'bones', 4, 0.9, 0.6);
+      else if (rnd() < (A === 3 ? 0.016 : 0.006)) prop(wx, wy, A === 3 && rnd() < 0.5 ? 'props2:bonepile' : 'bones', 4, 0.9, 0.6);
       else if (rnd() < 0.004) {
         const f = pickF(['grave', 'sign', 'fence', 'lantern']);
         prop(wx, wy, f, wy);
@@ -317,24 +356,54 @@ export class GameScene extends Phaser.Scene implements GameHost {
     const packs = [...m.packs].sort((a, b) => m.dist[b.y * m.w + b.x] - m.dist[a.y * m.w + a.x]);
     const types: ('rare' | 'magic' | 'normal')[] = packs.map(() => 'normal');
     if (types.length > 0) types[0] = 'rare';
-    const magicIdx = shuffle(packs.map((_, i) => i).slice(1)).slice(0, 3);
+    const magicIdx = shuffle(packs.map((_, i) => i).slice(1)).slice(0, this.endlessMods.has('elite') ? 5 : 3);
     for (const i of magicIdx) types[i] = 'magic';
-    const ids = this.zone.enemies.filter((e) => ENEMIES[e.id].implemented).map((e) => [e.id, e.w] as const);
+    const champIdx = new Set(magicIdx.slice(0, this.endlessMods.has('elite') ? 4 : 2));
+    const ids = this.pool();
+    const md = this.mapDef();
+    // ближние к старту стаи — из простых врагов, новые типы дальше по карте
+    const order = packs.map((pk, i) => ({ i, d: m.dist[pk.y * m.w + pk.x] })).sort((a, b) => a.d - b.d).map((o) => o.i);
+    const near = new Set(order.slice(0, 2));
+    let totems = md?.totems ?? (this.endless ? 2 : 0);
     packs.forEach((pk, i) => {
       const t = types[i];
       const cx = (pk.x + 0.5) * TILE, cy = (pk.y + 0.5) * TILE;
-      const a = weighted(ids), b = weighted(ids);
-      const n = t === 'normal' ? rndInt(4, 6) : t === 'magic' ? rndInt(3, 4) : rndInt(2, 3);
-      if (t !== 'normal') this.spawnEnemy(a, t, cx, cy);
+      const pool = near.has(i) && md?.intro?.length ? ids.filter(([id]) => !md.intro!.includes(id)) : ids;
+      const a = weighted(pool.length ? pool : ids), b = weighted(pool.length ? pool : ids);
+      const big = ENEMIES[a].behavior === 'brute';
+      let n = t === 'normal' ? rndInt(4, 6) : t === 'magic' ? rndInt(3, 4) : rndInt(2, 3);
+      if (big) n = Math.max(1, n - 3);
+      if (this.endlessMods.has('swarm')) n += 2;
+      const champ = champIdx.has(i);
+      const aura: ModId[] = champ ? [this.world.championMod()] : [];
+      if (champ) this.world.stats.elites++;
+      if (t !== 'normal') { const e = this.spawnEnemy(a, t, cx, cy, { mods: aura }); if (e && champ) { e.champion = true; e.name = 'Вожак ' + e.name.toLowerCase(); e.label?.setText(e.name + '\n' + [...e.mods].map((x) => MODIFIERS[x].name).join(' · ')); } }
       for (let k = 0; k < n; k++) {
         const ang = Math.random() * Math.PI * 2, d = 20 + Math.random() * 60;
-        this.spawnEnemy(k % 2 ? b : a, 'normal', cx + Math.cos(ang) * d, cy + Math.sin(ang) * d);
+        const e = this.spawnEnemy(k % 2 ? b : a, 'normal', cx + Math.cos(ang) * d, cy + Math.sin(ang) * d, { mods: aura });
+        if (e && champ) e.champion = true;
       }
+      if (totems > 0 && !near.has(i) && Math.random() < 0.45) { totems--; this.spawnEnemy('idol', 'normal', cx + 30, cy - 20); }
     });
     this.totalForClear = this.enemies.length;
   }
 
-  spawnEnemy(id: EnemyId, rarity: EnemyRarity, x: number, y: number, o: { minion?: boolean } = {}): Enemy | null {
+  private mapDef() { return this.zone.maps[Math.min(this.state.mapIndex, this.zone.maps.length - 1)]; }
+  /** Враги текущей карты с весами. */
+  pool(): (readonly [EnemyId, number])[] {
+    const md = this.mapDef();
+    const list = (this.endless ? this.zone.enemies : md?.enemies ?? this.zone.enemies).filter((e) => ENEMIES[e.id].implemented && ENEMIES[e.id].behavior !== 'totem');
+    return list.map((e) => [e.id, e.w] as const);
+  }
+  /** Случайный обычный враг карты (засады, волны обряда). */
+  packEnemy(): EnemyId {
+    const ids = this.pool().filter(([id]) => ENEMIES[id].behavior !== 'brute');
+    return ids.length ? weighted(ids) : 'upyr';
+  }
+  /** Кого вызывают призыватели в этом акте. */
+  minionId(): EnemyId { return this.act === 2 ? 'gus' : this.act === 3 ? 'voron' : 'upyr'; }
+
+  spawnEnemy(id: EnemyId, rarity: EnemyRarity, x: number, y: number, o: { minion?: boolean; mods?: ModId[]; name?: string } = {}): Enemy | null {
     if (this.blocked(x, y, 10)) {
       let found = false;
       for (let r = 16; r < 120 && !found; r += 16) for (let a = 0; a < 8 && !found; a++) {
@@ -348,8 +417,16 @@ export class GameScene extends Phaser.Scene implements GameHost {
     const n = rarity === 'magic' ? 1 : rarity === 'rare' ? 3 : 0;
     const pool = shuffle([...def.mods]);
     for (let i = 0; i < n && i < pool.length; i++) mods.add(pool[i]);
-    const nm = rarity === 'rare' ? `${def.name} ${pick(RARE_EPITHETS)}` : undefined;
+    if (rarity === 'rare' && def.behavior !== 'brute' && !pool.some((m) => MODIFIERS[m].aura)) mods.add(this.world.championMod());
+    for (const m of o.mods ?? []) mods.add(m);
+    if (this.endless && def.behavior !== 'vessel' && def.behavior !== 'thief') {
+      if (this.endlessMods.has('stone')) mods.add('stone');
+      if (this.endlessMods.has('fire') && rarity !== 'normal') mods.add('fireTrail');
+    }
+    const nm = o.name ?? (rarity === 'rare' ? `${def.name} ${pick(RARE_EPITHETS)}` : undefined);
     const e = new Enemy(this, def, rarity, x, y, this.zoneLevel, mods, nm);
+    if (this.endlessMods.has('blood')) e.dmg *= 1.3;
+    if (this.endlessMods.has('haste')) e.speed *= 1.25;
     if (o.minion) { e.minion = true; e.countsForClear = false; }
     this.enemies.push(e);
     return e;
@@ -438,6 +515,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     this.updateProjectiles(dt);
     this.updateHazards(dt);
     this.updateChurs(dt);
+    this.world.update(dt);
     this.updateTeles(dt);
     this.updateGround(dt);
     this.updateDmgNums(dt);
@@ -495,12 +573,18 @@ export class GameScene extends Phaser.Scene implements GameHost {
         p.trailT -= dt;
         if (p.trailT <= 0) { p.trailT = 0.04; this.spawnHazard({ x: p.x, y: p.y, r: 30, life: 3, dps: 0, kind: 'slow' }); }
       }
+      if (d.flags.has('yagaBroom')) {
+        p.trailT -= dt;
+        if (p.trailT <= 0) { p.trailT = 0.035; this.spawnHazard({ x: p.x, y: p.y, r: 24, life: 2.5, dps: (d.weaponMin + d.weaponMax) * 0.5, kind: 'pfire' }); }
+      }
+      if (p.dashT <= 0 && d.flags.has('runeThunder')) this.dashDischarge();
       if (p.dashT <= 0 && d.flags.has('postDashDmg')) p.postDashT = 1.5;
       p.moving = true;
     } else if (mx || my) {
       const len = Math.hypot(mx, my);
       let sp = d.moveSpeed;
       if (p.frenzyT > 0) sp *= 1.2;
+      if (this.world.has('haste')) sp *= 1.3;
       if (p.slowT > 0) sp *= 0.7;
       if (p.attackT > 0) sp *= 0.6;
       this.moveCircle(p, (mx / len) * sp * dt, (my / len) * sp * dt, p.r);
@@ -547,12 +631,15 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (tags.lightning) pct += d.s.lightningPct;
     let a = base * mult * (1 + pct / 100);
     if (tags.melee && d.flags.has('chur')) a *= 0.7;
+    if (this.world?.has('mokosh')) a *= 1.2;
     const post = this.player.postDashT > 0;
     if (post) a *= 1.3;
     const crit = d.critChance > 0 && Math.random() < d.critChance + (post ? 0.2 : 0);
     if (crit) a *= d.critMulti;
     return { amount: a, crit };
   }
+
+  hitRoll(mult: number, tags: { melee?: boolean; spell?: boolean; proj?: boolean; fire?: boolean; lightning?: boolean }) { return this.rollHit(mult, tags); }
 
   private payCost(cost: number): boolean {
     const p = this.player;
@@ -574,16 +661,22 @@ export class GameScene extends Phaser.Scene implements GameHost {
   targets(): Target[] {
     const out: Target[] = this.enemies.filter((e) => !e.dead);
     if (this.boss && this.boss.active && !this.boss.dead) out.push(this.boss);
+    for (const b of this.world.targets()) out.push(b);
     return out;
+  }
+  /** Цели для автонаведения (без урн и бочек). */
+  foes(): Target[] { return this.targets().filter((t) => !this.world.isBreakable(t));
   }
 
   private castStaff() {
     const p = this.player, d = this.d;
     if (p.attackT > 0 || p.dashT > 0) return;
-    p.attackT = SKILLS.staff.cooldown / (1 + (d.s.atkSpeedPct + (p.frenzyT > 0 ? 20 : 0)) / 100);
+    p.attackT = SKILLS.staff.cooldown / (1 + (d.s.atkSpeedPct + (p.frenzyT > 0 ? 20 : 0) + (this.world.has('haste') ? 20 : 0)) / 100);
     p.cd.staff = p.attackT;
     if (d.flags.has('stribogWave')) this.windWave();
     p.combo++;
+    if (d.flags.has('kladenets') && p.combo % 4 === 0) this.windWave(1.1);
+    this.hitFrom = 'melee';
     p.pose = 'strike'; p.poseDur = p.poseT = Math.min(0.32, p.attackT);
     const circle = d.flags.has('staffCircle');
     const reach = 82;
@@ -605,25 +698,30 @@ export class GameScene extends Phaser.Scene implements GameHost {
       }
       const h = this.rollHit(1, { melee: true });
       const stun = stun3 || Math.random() * 100 < d.s.stunChance ? 0.4 : 0;
+      if (d.flags.has('runeIce') && t instanceof Enemy) {
+        // руна мороза: посох раскалывает лёд
+        if (t.slowT > 0) { h.amount *= 1.4; this.emit.water.explode(5, t.x, t.y - 16); }
+        t.applySlow(2, 0.3);
+      }
       this.damage(t, h.amount, h.crit, { stun, igniteChance: d.s.igniteChance / 100 });
       hits++;
       if (d.s.manaOnHit > 0) p.mana = Math.min(d.maxMana, p.mana + d.s.manaOnHit);
       if (d.flags.has('perunChain') && Math.random() < 0.15) this.chainLightning(t.x, t.y, h.amount * 0.6, new Set([t]), 2);
-      if (!t.isBoss && !t.dead) {
-        const e = t as Enemy;
-        const ang = Math.atan2(e.y - p.y, e.x - p.x);
-        this.moveCircle(e, Math.cos(ang) * 10, Math.sin(ang) * 10, e.r);
+      if (t instanceof Enemy && !t.dead && !t.anchored) {
+        const ang = Math.atan2(t.y - p.y, t.x - p.x);
+        this.moveCircle(t, Math.cos(ang) * 10, Math.sin(ang) * 10, t.r);
       }
       this.emit.spark.explode(5, t.x, t.y - 14);
     }
+    this.hitFrom = 'aoe';
     if (hits) { sfx.hit(); this.hitStop = Math.max(this.hitStop, hits >= 3 ? 0.06 : 0.035); if (hits >= 3) this.cameras.main.shake(70, 0.003); }
   }
 
   /** «Вихрь Стрибога»: воздушный серп вслед за ударом посохом. */
-  private windWave() {
+  private windWave(mult = 0.5) {
     const p = this.player;
     const a = p.aim;
-    const h = this.rollHit(0.5, { melee: true });
+    const h = this.rollHit(mult, { melee: true });
     const pr = this.getProj('slash');
     Object.assign(pr, { x: p.x + Math.cos(a) * 30, y: p.y - 18 + Math.sin(a) * 30, vx: Math.cos(a) * 620, vy: Math.sin(a) * 620, life: 0.5, r: 16,
       dmg: h.amount, crit: h.crit, owner: 'player', pierce: 2, kind: 'wind', source: undefined, trail: 0 });
@@ -650,14 +748,15 @@ export class GameScene extends Phaser.Scene implements GameHost {
       const c = this.churs[i];
       c.t -= dt; c.zap -= dt;
       c.glow.setAlpha(0.5 + Math.sin(this.gameTime * 6) * 0.2);
+      if (c.totem && !p.dead && Math.hypot(p.x - c.x, p.y - c.y) < 150) p.hp = Math.min(d.maxHp, p.hp + d.maxHp * 0.02 * dt);
       if (c.zap <= 0 && c.t > 0) {
-        c.zap = 1;
-        let best: Target | null = null, bd = 280;
-        for (const t of this.targets()) { const dd = Math.hypot(t.x - c.x, t.y - c.y); if (dd < bd) { bd = dd; best = t; } }
+        c.zap = c.totem ? 0.7 : 1;
+        let best: Target | null = null, bd = c.totem ? 320 : 280;
+        for (const t of this.foes()) { const dd = Math.hypot(t.x - c.x, t.y - c.y); if (dd < bd) { bd = dd; best = t; } }
         if (best) {
-          this.boltFx(c.x, c.y - 70, best.x, best.y - 16, 0xc8b8ff, 2);
-          const h = this.rollHit(0.8, { spell: true, lightning: true });
-          this.damage(best, h.amount, h.crit, {});
+          this.boltFx(c.x, c.y - 70, best.x, best.y - 16, c.fire ? 0xffb070 : 0xc8b8ff, 2);
+          const h = this.rollHit(c.totem ? SKILL_ALT.feather!.dmgMult : 0.8, { spell: true, lightning: true, fire: c.fire });
+          this.damage(best, h.amount, h.crit, c.fire ? { ignite: h.amount * 0.25 } : {});
         }
       }
       if (c.t <= 0) {
@@ -711,6 +810,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (p.dead) return;
     if (this.state.level < SKILLS.thunder.unlockLevel) { this.lockedMsg('thunder'); return; }
     if (p.cd.thunder > 0) return;
+    if (this.state.alt.thunder) { this.castFrost(); return; }
     if (!this.payCost(SKILLS.thunder.mana)) return;
     p.cd.thunder = SKILLS.thunder.cooldown / (1 + d.s.castSpeedPct / 100);
     p.pose = 'cast'; p.poseDur = p.poseT = 0.35;
@@ -768,11 +868,157 @@ export class GameScene extends Phaser.Scene implements GameHost {
     }
   }
 
+  /** «Морозная вьюга» — альтернатива грому: ледяная волна вокруг волхва. */
+  private castFrost() {
+    const p = this.player, d = this.d, def = SKILL_ALT.thunder!;
+    if (!this.payCost(def.mana)) return;
+    p.cd.thunder = def.cooldown / (1 + d.s.castSpeedPct / 100);
+    p.pose = 'cast'; p.poseDur = p.poseT = 0.3;
+    const radius = 3 * TILE * (1 + d.s.aoePct / 100) * (d.flags.has('thunderRadius') ? 1.3 : 1) * (d.flags.has('runeIce') ? 1.25 : 1);
+    const nova = (mult: number) => {
+      sfx.thunderCast();
+      const ring = this.add.image(p.x, p.y, 'ring').setTint(0xbfeaff).setBlendMode(Phaser.BlendModes.ADD).setDepth(9030).setScale(0.3, 0.2);
+      this.tweens.add({ targets: ring, scaleX: radius / 28, scaleY: (radius * 0.7) / 28, alpha: 0, duration: 380, ease: 'Quad.out', onComplete: () => ring.destroy() });
+      this.emit.water.explode(30, p.x, p.y - 10);
+      this.flashes.push({ x: p.x, y: p.y, r: radius * 1.6, a: 0.8 });
+      this.cameras.main.shake(90, 0.003);
+      for (const t of this.targets()) {
+        if (Math.hypot(t.x - p.x, t.y - p.y) > radius + t.r) continue;
+        const h = this.rollHit(def.dmgMult * mult, { spell: true });
+        const chilled = t instanceof Enemy && t.slowT > 0;
+        this.damage(t, h.amount, h.crit, { stun: chilled ? (d.flags.has('thunderStun') ? 1.2 : 0.8) : 0 });
+        t.applySlow(2, 0.4);
+        if (chilled && !t.dead) this.emit.water.explode(6, t.x, t.y - 20);
+      }
+      if (d.flags.has('thunderChain')) {
+        for (let k = 0; k < 8; k++) {
+          const a = (k / 8) * Math.PI * 2;
+          const h = this.rollHit(0.6 * mult, { spell: true, proj: true });
+          const pr = this.getProj('feather');
+          Object.assign(pr, { x: p.x, y: p.y - 18, vx: Math.cos(a) * 520, vy: Math.sin(a) * 520, life: 0.7, r: 9, dmg: h.amount, crit: h.crit, owner: 'player', pierce: 1, kind: 'ice', source: undefined, trail: 0 });
+          pr.hit.clear();
+          pr.img.setTexture('props', 'featherfx').setTint(0x9fe8ff).setBlendMode(Phaser.BlendModes.ADD).setRotation(a).setVisible(true).setScale(0.9);
+        }
+      }
+    };
+    nova(1);
+    if (d.flags.has('perunVow')) this.later(0.45, () => nova(0.7));
+  }
+
+  /** «Чур-оберег» — альтернатива перу: идол у курсора бьёт молнией и лечит рядом. */
+  private castChurTotem() {
+    const p = this.player, d = this.d, def = SKILL_ALT.feather!;
+    if (!this.payCost(def.mana)) return;
+    p.cd.feather = def.cooldown / (1 + d.s.castSpeedPct / 100);
+    p.pose = 'cast'; p.poseDur = p.poseT = 0.3;
+    const ptr = this.input.activePointer;
+    let tx = ptr.x + this.camX, ty = ptr.y + this.camY;
+    const dd = Math.hypot(tx - p.x, ty - p.y);
+    if (dd > 300) { tx = p.x + ((tx - p.x) / dd) * 300; ty = p.y + ((ty - p.y) / dd) * 300; }
+    if (this.blocked(tx, ty, 10)) { tx = p.x; ty = p.y + 24; }
+    const n = d.flags.has('featherFan') ? 2 : 1;
+    const life = d.flags.has('featherPierce') ? 16 : 10;
+    sfx.thunderCast();
+    for (let i = 0; i < n; i++) {
+      const x = tx + (n > 1 ? (i ? 40 : -40) : 0), y = ty;
+      const img = this.add.image(x, y, 'props', 'idol').setOrigin(0.5, 0.92).setScale(0.7).setDepth(y).setAlpha(0);
+      const glow = this.add.image(x, y, 'glowFeet').setTint(d.flags.has('runeFire') ? 0xffb070 : 0x9fe8ff).setBlendMode(Phaser.BlendModes.ADD).setScale(2, 1.3).setDepth(2).setAlpha(0.7);
+      this.tweens.add({ targets: img, alpha: 1, y: { from: y + 24, to: y }, duration: 300, ease: 'Back.out' });
+      this.emit.bolt.explode(14, x, y - 20);
+      this.churs.push({ img, glow, x, y, t: life, zap: 0.3, totem: true, fire: d.flags.has('runeFire') });
+    }
+    while (this.churs.filter((c) => c.totem).length > n) {
+      const c = this.churs.find((q) => q.totem)!;
+      c.t = 0;
+    }
+  }
+
+  /** Руна грома: разряд в конце рывка. */
+  private dashDischarge() {
+    const p = this.player;
+    const R = 100;
+    this.flashes.push({ x: p.x, y: p.y, r: 240, a: 0.9 });
+    this.emit.bolt.explode(18, p.x, p.y - 10);
+    sfx.thunder();
+    for (const t of this.foes()) {
+      if (Math.hypot(t.x - p.x, t.y - p.y) > R + t.r) continue;
+      const h = this.rollHit(1.2, { spell: true, lightning: true });
+      this.boltFx(p.x, p.y - 30, t.x, t.y - 16, 0xc8f0ff, 2);
+      this.damage(t, h.amount, h.crit, {});
+    }
+  }
+
+  /** Развилка навыка: гром/вьюга (3 ур.), перо/чур (5 ур.). */
+  offerSkillChoice(id: SkillId) {
+    const st = this.state;
+    if (st.choices[id] || UI.screens.active) { if (!st.choices[id]) this.later(1.5, () => this.offerSkillChoice(id)); return; }
+    const base = SKILLS[id], alt = SKILL_ALT[id]!;
+    const pickAlt = (v: boolean) => {
+      st.alt[id] = v; st.choices[id] = true;
+      const def = skillDef(st, id);
+      UI.hud.setSkill(id, skillIcon(st, id), def.name + ' — ' + def.desc);
+      UI.hud.toast(`Новый навык: ${def.name} (${def.keyHint})`, 'good');
+      saveGame(st);
+    };
+    this.offerChoice(id === 'thunder' ? 'Развилка: стихия волхва' : 'Развилка: второй дар', 'Выбери навык для ' + base.keyHint + '. Сменить можно в древе (P) — раздел улучшений.', [
+      { icon: id === 'thunder' ? 'sk_thunder' : 'sk_feather', name: base.name, desc: base.desc, fn: () => pickAlt(false) },
+      { icon: alt.icon, name: alt.name, desc: alt.desc, fn: () => pickAlt(true) },
+    ]);
+  }
+
+  offerChoice(title: string, sub: string, opts: { icon: string; name: string; desc: string; fn: () => void }[]) {
+    UI.closePanels();
+    this.keys.clear();
+    UI.screens.choice(title, sub, opts, () => { UI.screens.hide(); this.applyStateChange(); });
+  }
+
+  refreshSkills() {
+    for (const id of ['thunder', 'feather'] as SkillId[]) {
+      const def = skillDef(this.state, id);
+      UI.hud.setSkill(id, skillIcon(this.state, id), def.name + ' — ' + def.desc);
+    }
+    saveGame(this.state);
+  }
+
+  // ---- небольшие публичные помощники для систем мира, врагов и боссов ----
+  fx(name: string, n: number, x: number, y: number) { this.emit[name]?.explode(n, x, y); }
+  flash(x: number, y: number, r: number) { this.flashes.push({ x, y, r, a: 1 }); }
+  addLight(x: number, y: number, _a = 0.5) { this.mushrooms.push({ x, y }); }
+  markBlocked(x: number, y: number) { const m = this.map, tx = Math.floor(x / TILE), ty = Math.floor(y / TILE); if (tx >= 0 && ty >= 0 && tx < m.w && ty < m.h && m.grid[ty * m.w + tx] === 0) m.grid[ty * m.w + tx] = 2; }
+  dropUnique(id: string | undefined, x: number, y: number) { this.dropItem(makeUnique(id, this.zoneLevel), x, y); }
+  pushPlayer(ang: number, force: number) { const p = this.player; this.moveCircle(p, Math.cos(ang) * force * 0.15, Math.sin(ang) * force * 0.15, p.r); }
+  onEnemySeen(e: Enemy) {
+    const st = this.state, def = e.def;
+    if (!def.intro || st.seenEnemies.includes(def.id)) return;
+    st.seenEnemies.push(def.id);
+    UI.hud.toast('Новый враг — ' + def.intro, 'warn');
+  }
+  thiefEscaped(e: Enemy) {
+    this.emit.violet.explode(24, e.x, e.y - 20);
+    UI.hud.toast('Анчутка с мешком удрал в Навь…', 'info');
+    e.hp = 0; e.dead = true; e.detach(); e.sprite.destroy();
+  }
+  shockFx(x: number, y: number, r: number) {
+    const ring = this.add.image(x, y, 'ring').setTint(0xffe0b0).setBlendMode(Phaser.BlendModes.ADD).setDepth(6).setScale(0.3, 0.2);
+    this.tweens.add({ targets: ring, scaleX: r / 28, scaleY: (r * 0.7) / 28, alpha: 0, duration: 420, onComplete: () => ring.destroy() });
+    this.emit.soul.explode(14, x, y);
+    this.cameras.main.shake(140, 0.005);
+    sfx.explode();
+  }
+  beamFx(x: number, y: number, ang: number, len: number, color: number) {
+    const ex = x + Math.cos(ang) * len, ey = y + Math.sin(ang) * len;
+    this.boltFx(x, y, ex, ey, color, 5);
+    this.boltFx(x, y, ex, ey, 0xffffff, 2);
+    for (let i = 0; i < 6; i++) this.emit.spark.explode(2, x + Math.cos(ang) * len * (i / 6), y + Math.sin(ang) * len * (i / 6));
+    this.cameras.main.shake(100, 0.004);
+  }
+
   private castFeather() {
     const p = this.player, d = this.d;
     if (p.dead) return;
     if (this.state.level < SKILLS.feather.unlockLevel) { this.lockedMsg('feather'); return; }
     if (p.cd.feather > 0) return;
+    if (this.state.alt.feather) { this.castChurTotem(); return; }
     if (!this.payCost(SKILLS.feather.mana)) return;
     p.cd.feather = SKILLS.feather.cooldown / (1 + d.s.atkSpeedPct / 200 + d.s.castSpeedPct / 100);
     const fan = d.flags.has('featherFan');
@@ -810,10 +1056,11 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (this.d.flags.has('svarog') && t.igniteActive()) amount *= 1.25;
     const dealt = t.takeHit(amount);
     if (dealt <= 0) return;
+    if (t.breakable) { if (t.hp <= 0) this.onTargetDeath(t); return; }
     this.dmgNumber(t.x, t.y - (t.isBoss ? 90 : 34), dealt, crit ? 'crit' : o.color ?? 'hit');
     if (crit) { sfx.crit(); this.cameras.main.shake(60, 0.002); }
-    if (!t.isBoss) {
-      const e = t as Enemy, p = this.player;
+    if (t instanceof Enemy) {
+      const e = t, p = this.player;
       const ang = Math.atan2(e.y - p.y, e.x - p.x);
       e.knock(ang, (crit ? 260 : 150) * (e.rarity === 'rare' ? 0.5 : 1));
     }
@@ -839,6 +1086,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
 
   private onTargetDeath(t: Target) {
     if (t.dead) return;
+    if (this.world.isBreakable(t)) { this.world.smash(t); return; }
     if (t.isBoss) this.onBossKilled();
     else this.killEnemy(t as Enemy);
   }
@@ -850,8 +1098,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     const d = this.d, p = this.player;
     this.emit.ichor.explode(e.rarity === 'normal' ? 10 : 22, e.x, e.y - 14);
     if (e.rarity === 'rare') this.emit.gold.explode(16, e.x, e.y - 14);
-    e.label?.destroy(); e.glow?.destroy(); e.bubble?.destroy(); e.shadow.destroy();
-    e.label = undefined; e.glow = undefined; e.bubble = undefined;
+    e.detach();
     const sp = e.sprite;
     sp.anims.stop();
     sp.setTintFill(0xffffff);
@@ -859,13 +1106,23 @@ export class GameScene extends Phaser.Scene implements GameHost {
     // растворение: силуэт тает и уходит вверх дымкой, на земле остаётся тело
     this.tweens.add({ targets: sp, alpha: 0, y: sp.y - 10, scaleX: sp.scaleX * 0.7, scaleY: sp.scaleY * 1.15, duration: 420, delay: 60, ease: 'Quad.in', onComplete: () => sp.destroy() });
     this.emit.soul.explode(e.rarity === 'normal' ? 8 : 18, e.x, e.y - 24);
-    const corpse = this.add.image(e.x, e.y + 2, e.def.texture, ENEMY_CORPSE_FRAME).setOrigin(0.5, ORIGIN_Y.enemy).setDepth(4)
-      .setTint(0x8a8078).setAlpha(0).setFlipX(e.x < this.player.x).setScale(sp.scaleY);
-    this.tweens.add({ targets: corpse, alpha: 0.85, duration: 300, delay: 250 });
-    this.tweens.add({ targets: corpse, alpha: 0, duration: 1500, delay: 9000, onComplete: () => { corpse.destroy(); this.corpses = this.corpses.filter((c) => c !== corpse); } });
-    this.corpses.push(corpse);
-    if (this.corpses.length > 36) this.corpses.shift()?.destroy();
-    const xpMul = this.zone.xpMult * (1 + 0.1 * (this.zoneLevel - 1)) * (1 + d.s.xpPct / 100) * (e.minion ? 0.4 : 1) * (selfDestruct ? 0.7 : 1);
+    if (!e.def.frame) {
+      const corpse = this.add.image(e.x, e.y + 2, e.def.texture, ENEMY_CORPSE_FRAME).setOrigin(0.5, sheetOrigin(e.def.texture)).setDepth(4)
+        .setTint(0x8a8078).setAlpha(0).setFlipX(e.x < this.player.x).setScale(sp.scaleY);
+      this.tweens.add({ targets: corpse, alpha: 0.85, duration: 300, delay: 250 });
+      this.tweens.add({ targets: corpse, alpha: 0, duration: 1500, delay: 9000, onComplete: () => { corpse.destroy(); this.corpses = this.corpses.filter((c) => c !== corpse); } });
+      this.corpses.push(corpse);
+      if (this.corpses.length > 36) this.corpses.shift()?.destroy();
+    }
+    this.world.onEnemyKilled(e);
+    this.boss?.onVessel?.(e);
+    if (e.mods.has('splitter') && !e.splitChild && e.def.behavior !== 'brute') {
+      for (let k = 0; k < 2; k++) {
+        const c = this.spawnEnemy(e.def.id, 'normal', e.x + (k ? 18 : -18), e.y, { minion: true });
+        if (c) { c.splitChild = true; c.aggro = true; c.maxHp = c.hp = Math.round(c.maxHp * 0.5); c.baseScale *= 0.8; this.emit.poison.explode(6, c.x, c.y - 10); }
+      }
+    }
+    const xpMul = this.zone.xpMult * (1 + 0.1 * (this.zoneLevel - 1)) * (1 + d.s.xpPct / 100) * (e.minion ? 0.4 : 1) * (selfDestruct ? 0.7 : 1) * (e.def.xp ?? 1) * (e.champion ? 1.5 : 1);
     this.addXp(XP_REWARD[e.rarity] * xpMul);
     this.state.kills++;
     if (d.s.lifeOnKill > 0 && !p.dead) p.hp = Math.min(d.maxHp, p.hp + d.s.lifeOnKill);
@@ -873,8 +1130,8 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (e.countsForClear) { this.killedForClear++; this.updateClear(); }
     p.flaskProg += e.rarity === 'rare' ? 8 : e.rarity === 'magic' ? 3 : 1;
     while (p.flaskProg >= 12) { p.flaskProg -= 12; if (p.flask < 3) p.flask++; else { p.flaskProg = 0; break; } }
-    if (!e.minion) {
-      let drops = rollDrops(e.rarity, this.zoneLevel, d.s.itemFind);
+    if (!e.minion && e.def.behavior !== 'vessel') {
+      let drops = rollDrops(e.rarity, this.zoneLevel, d.s.itemFind + this.world.itemFindBonus() + (e.champion ? 100 : 0));
       // защита от «пустых» серий: после 10 убийств без добычи что-то обязательно выпадет
       if (drops.length) this.dryKills = 0;
       else if (++this.dryKills >= 10) { this.dryKills = 0; drops = [rollItem(this.zoneLevel, Math.random() < 0.75 ? 'magic' : 'normal')]; }
@@ -964,7 +1221,10 @@ export class GameScene extends Phaser.Scene implements GameHost {
       st.xp -= xpToNext(st.level);
       st.level++;
       leveled = true;
-      for (const s of Object.values(SKILLS)) if (s.unlockLevel === st.level) this.later(0.6, () => UI.hud.toast(`Новый навык: ${s.name} (${s.keyHint})`, 'good'));
+      for (const s of Object.values(SKILLS)) if (s.unlockLevel === st.level) {
+        if (SKILL_ALT[s.id] && !st.choices[s.id]) this.later(0.9, () => this.offerSkillChoice(s.id));
+        else this.later(0.6, () => UI.hud.toast(`Новый навык: ${s.name} (${s.keyHint})`, 'good'));
+      }
       if (st.level === 8) this.later(1.2, () => UI.hud.toast('Открыты улучшения навыков — загляни в древо (P)', 'good'));
     }
     if (leveled) {
@@ -1067,13 +1327,13 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (!this.isBossMap && !this.portal && frac >= 0.7) {
       const m = this.map;
       this.openPortal((m.exit.x + 0.5) * TILE, (m.exit.y + 0.5) * TILE, 'next');
-      const nextName = this.state.mapIndex + 1 < this.zone.maps.length ? this.zone.maps[this.state.mapIndex + 1].name : this.zone.boss.arena;
+      const nextName = this.endless ? (this.state.mapIndex + 1 >= 2 ? 'Страж предела' : 'Следующая тропа') : this.state.mapIndex + 1 < this.zone.maps.length ? this.zone.maps[this.state.mapIndex + 1].name : this.zone.boss.arena;
       UI.hud.toast(`Портал открыт → «${nextName}». Он отмечен на миникарте.`, 'good');
       UI.hud.setClear(frac, true, false);
     }
   }
 
-  private openPortal(x: number, y: number, kind: 'next' | 'victory') {
+  private openPortal(x: number, y: number, kind: 'next' | 'victory' | 'act' | 'endless') {
     this.portalPos = { x, y };
     this.portalKind = kind;
     const ring = this.add.image(x, y + 4, 'props', 'runes').setDepth(5).setBlendMode(Phaser.BlendModes.ADD).setScale(0.2, 0.1).setTint(0xb48cff);
@@ -1113,20 +1373,39 @@ export class GameScene extends Phaser.Scene implements GameHost {
     sfx.portal();
     this.cameras.main.fadeOut(450, 10, 0, 25);
     const st = this.state;
+    const fmt = (t: number) => `${Math.floor(t / 60)} мин ${Math.floor(t % 60)} с`;
     this.time.delayedCall(480, () => {
-      if (this.portalKind === 'next') {
+      const kind = this.portalKind;
+      if (kind === 'next') {
         st.mapIndex++;
         saveGame(st);
         this.scene.restart();
-      } else {
-        st.actCleared = true;
+      } else if (kind === 'endless') {
+        st.endlessBest = Math.max(st.endlessBest, st.endless);
+        st.endless++; st.mapIndex = 0;
         saveGame(st);
-        const tm = Math.floor(st.playTime);
+        this.scene.restart();
+      } else if (kind === 'act') {
+        st.actTimes[st.act - 1] = st.playTime;
+        const done = st.act;
+        st.act++; st.mapIndex = 0;
+        saveGame(st);
+        UI.closePanels();
+        const z = ZONES[st.act - 1];
+        const text = done === 1
+          ? 'Водяник ушёл на дно, и над Топью впервые за много ночей видна луна. Тропа ведёт в чёрный бор Лихолесья — там, в избушке на курьих ножках, ждёт Баба-Яга.'
+          : 'Избушка рухнула, ступа треснула пополам. Яга шепнула напоследок: «Смерть Кощея — в игле, игла в яйце, яйцо в утке, утка в зайце…» Впереди — Кощеев Погост.';
+        UI.screens.actClear({ act: done, title: `Акт ${done === 1 ? 'I' : 'II'} пройден`, text, next: `В путь: ${z.subtitle} «${z.name}»`, time: fmt(st.playTime),
+          onNext: () => { UI.screens.hide(); this.scene.restart(); } });
+      } else {
+        st.actTimes[2] = st.playTime;
+        st.actCleared = true; st.endlessUnlocked = true;
+        saveGame(st);
         UI.closePanels();
         UI.screens.victory({
-          time: `${Math.floor(tm / 60)} мин ${tm % 60} с`, kills: st.kills, level: st.level, deaths: st.deaths, tier: st.tier,
-          onNext: () => { st.tier++; st.mapIndex = 0; saveGame(st); UI.screens.hide(); this.scene.restart(); },
-          onMenu: () => { st.tier++; st.mapIndex = 0; saveGame(st); UI.screens.hide(); UI.hud.show(false); this.scene.start('Title'); },
+          time: fmt(st.playTime), kills: st.kills, level: st.level, deaths: st.deaths, tier: st.tier,
+          onNext: () => { st.endless = 1; st.mapIndex = 0; saveGame(st); UI.screens.hide(); this.scene.restart(); },
+          onMenu: () => { UI.screens.hide(); UI.hud.show(false); this.scene.start('Title'); },
         });
       }
     });
@@ -1137,29 +1416,35 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (!b || b.dead) return;
     b.dead = true;
     b.destroyVisuals();
-    for (const e of this.enemies) if (!e.dead && e.minion) this.killEnemy(e);
+    for (const e of this.enemies) if (!e.dead && (e.minion || e.def.behavior === 'vessel')) this.killEnemy(e);
     this.teles = this.teles.filter((t) => t.owner !== b);
     sfx.roar();
     this.cameras.main.shake(800, 0.01);
-    this.emit.water.explode(80, b.x, b.y - 40);
+    this.emit[this.act === 1 ? 'water' : 'violet'].explode(80, b.x, b.y - 40);
     this.emit.gold.explode(50, b.x, b.y - 40);
     this.flashes.push({ x: b.x, y: b.y, r: 500, a: 1 });
     UI.hud.boss(null);
-    UI.hud.toast('Водяник повержен!', 'good');
+    UI.hud.toast(`${b.name} повержен!`, 'good');
     const st = this.state;
-    const key = `vodyanik@${st.tier}`;
+    const key = this.endless ? `navi-${this.endless}` : `${this.zone.boss.id}@${st.tier}`;
     if (!st.bossesKilled.includes(key)) {
       st.bossesKilled.push(key);
-      st.bonusPoints++;
-      this.later(1.5, () => UI.hud.toast('+1 очко пассивок за победу над боссом', 'good'));
+      if (!this.endless || this.endless % 3 === 0) {
+        st.bonusPoints++;
+        this.later(1.5, () => UI.hud.toast('+1 очко пассивок за победу над стражем', 'good'));
+      }
     }
-    this.addXp(this.zone.boss.xp * (1 + 0.5 * st.tier));
-    this.dropItem(makeUnique(undefined, this.zoneLevel), b.x - 30, b.y);
+    this.addXp(this.zone.boss.xp * (1 + 0.5 * st.tier) * (this.endless ? 1 + 0.3 * this.endless : 1));
+    const uniq = this.act === 2 ? pick(['broom', 'bayunCoat']) : this.act === 3 ? pick(['kladenets', 'koscheiRing', 'voevoda']) : undefined;
+    this.dropItem(makeUnique(uniq, this.zoneLevel), b.x - 30, b.y);
     this.dropItem(rollItem(this.zoneLevel, 'rare'), b.x + 30, b.y);
     this.dropItem(rollItem(this.zoneLevel, 'magic'), b.x, b.y + 30);
+    this.world.dropPotion(b.x + 40, b.y + 40, 'red');
     saveGame(st);
+    const nextAvail = this.act < 3 && ZONES[this.act]?.available;
     this.later(2.2, () => {
-      this.openPortal(b.x, b.y + 90, 'victory');
+      const kind = this.endless ? 'endless' : this.act >= 3 ? 'victory' : nextAvail ? 'act' : 'victory';
+      this.openPortal(b.x, b.y + 90, kind);
       UI.hud.toast('Портал открыт — собери добычу и войди в него', 'info');
     });
   }
@@ -1276,9 +1561,9 @@ export class GameScene extends Phaser.Scene implements GameHost {
     return pr;
   }
 
-  spawnEnemyProjectile(src: Enemy, x: number, y: number, vx: number, vy: number, dmg: number, tex: string) {
+  spawnEnemyProjectile(src: Enemy | null, x: number, y: number, vx: number, vy: number, dmg: number, tex: string, bname?: string) {
     const pr = this.getProj(tex);
-    Object.assign(pr, { x, y, vx, vy, life: 2.2, r: 8, dmg, owner: 'enemy', pierce: 0, kind: tex, source: src, crit: false });
+    Object.assign(pr, { x, y, vx, vy, life: 2.6, r: 8, dmg, owner: 'enemy', pierce: 0, kind: tex, source: src ?? undefined, crit: false, bname });
     pr.hit.clear();
     pr.img.setTexture(tex).clearTint().setBlendMode(Phaser.BlendModes.ADD).setVisible(true).setRotation(Math.atan2(vy, vx)).setScale(1);
     sfx.enemyShoot();
@@ -1293,21 +1578,33 @@ export class GameScene extends Phaser.Scene implements GameHost {
       const outside = tx < 0 || ty < 0 || tx >= m.w || ty >= m.h;
       let kill = pr.life <= 0 || outside;
       if (!kill && pr.owner === 'player') {
-        const isWind = pr.kind === 'wind';
+        const isWind = pr.kind === 'wind' || pr.kind === 'ice';
         if (!isWind && Math.random() < 0.6) this.emit.fire.explode(1, pr.x, pr.y);
         if (!isWind && this.d.flags.has('burnGround')) { pr.trail -= dt; if (pr.trail <= 0) { pr.trail = 0.07; this.spawnHazard({ x: pr.x, y: pr.y + 18, r: 22, life: 2, dps: pr.dmg * 0.35, kind: 'pfire' }); } }
         for (const t of this.targets()) {
           if (pr.hit.has(t)) continue;
           if (Math.hypot(t.x - pr.x, t.y - (t.isBoss ? 40 : 18) - pr.y) > t.r + pr.r) continue;
           pr.hit.add(t);
+          this.hitFrom = 'proj';
           if (isWind) { this.damage(t, pr.dmg, pr.crit, {}); this.emit.spark.explode(4, pr.x, pr.y); }
-          else { this.damage(t, pr.dmg, pr.crit, { ignite: pr.dmg * 0.2 * (1 + this.d.s.fireDmgPct / 100) }); this.emit.fire.explode(8, pr.x, pr.y); }
+          else if (pr.kind === 'ice') { this.damage(t, pr.dmg, pr.crit, {}); t.applySlow(2, 0.4); this.emit.water.explode(5, pr.x, pr.y); }
+          else {
+            this.damage(t, pr.dmg, pr.crit, { ignite: pr.dmg * 0.2 * (1 + this.d.s.fireDmgPct / 100) }); this.emit.fire.explode(8, pr.x, pr.y);
+            if (this.d.flags.has('runeFire')) {
+              // руна жара: перо взрывается
+              this.hitFrom = 'aoe';
+              this.flashes.push({ x: pr.x, y: pr.y, r: 160, a: 0.8 });
+              this.emit.fire.explode(16, pr.x, pr.y);
+              for (const o of this.foes()) if (o !== t && Math.hypot(o.x - pr.x, o.y - 16 - pr.y) < 70 + o.r) this.damage(o, pr.dmg * 0.6, false, { ignite: pr.dmg * 0.1 });
+            }
+          }
+          this.hitFrom = 'aoe';
           if (pr.pierce > 0) pr.pierce--; else { kill = true; break; }
         }
       } else if (!kill && pr.owner === 'enemy' && !p.dead) {
         if (Math.hypot(p.x - pr.x, p.y - 18 - pr.y) < p.r + pr.r) {
           const src = pr.source;
-          const dealt = this.hurtPlayer(pr.dmg, { kind: 'phys', source: src, projectile: true, frost: src?.mods.has('frost'), poison: src?.mods.has('poison') ? pr.dmg * 0.35 : 0 });
+          const dealt = this.hurtPlayer(pr.dmg, { kind: 'phys', source: src, bossName: pr.bname, projectile: true, frost: src?.mods.has('frost'), poison: src?.mods.has('poison') ? pr.dmg * 0.35 : 0 });
           if (dealt > 0 && src && !src.dead && src.mods.has('vampire')) src.hp = Math.min(src.maxHp, src.hp + dealt * 0.25);
           this.emit.ichor.explode(6, pr.x, pr.y);
           kill = true;
@@ -1319,10 +1616,10 @@ export class GameScene extends Phaser.Scene implements GameHost {
     }
   }
 
-  spawnHazard(o: { x: number; y: number; r: number; life: number; dps: number; kind: 'fire' | 'slow' | 'pfire' }) {
+  spawnHazard(o: { x: number; y: number; r: number; life: number; dps: number; kind: HazardKind }) {
     if (this.hazards.length > 160) return;
     const img = this.add.image(o.x, o.y, 'soft').setDepth(5).setBlendMode(Phaser.BlendModes.ADD)
-      .setTint(o.kind === 'slow' ? 0x8fdcff : o.kind === 'pfire' ? 0xffa030 : 0xff6a1a).setScale((o.r * 2.4) / 64, (o.r * 1.6) / 64).setAlpha(o.kind === 'slow' ? 0.35 : 0.8);
+      .setTint(o.kind === 'slow' ? 0x8fdcff : o.kind === 'frost' ? 0x9fb8ff : o.kind === 'pfire' ? 0xffa030 : 0xff6a1a).setScale((o.r * 2.4) / 64, (o.r * 1.6) / 64).setAlpha(o.kind === 'slow' ? 0.35 : o.kind === 'frost' ? 0.5 : 0.8);
     this.hazards.push({ ...o, t: 0, img, tick: 0 });
   }
 
@@ -1332,13 +1629,16 @@ export class GameScene extends Phaser.Scene implements GameHost {
       const hz = this.hazards[i];
       hz.t += dt; hz.tick -= dt;
       const k = 1 - hz.t / hz.life;
-      hz.img.setAlpha((hz.kind === 'slow' ? 0.35 : 0.8) * Math.min(1, k * 2));
+      hz.img.setAlpha((hz.kind === 'slow' ? 0.35 : hz.kind === 'frost' ? 0.5 : 0.8) * Math.min(1, k * 2));
       if (hz.kind === 'pfire') {
         if (Math.random() < 0.08) this.emit.fire.explode(1, hz.x + (Math.random() - 0.5) * hz.r, hz.y - 6);
         if (hz.tick <= 0) { hz.tick = 0.4; for (const t of this.targets()) if (Math.hypot(t.x - hz.x, t.y - hz.y) < hz.r + t.r) this.dot(t, hz.dps * 0.4, 'fire'); }
       } else if (hz.kind === 'fire') {
         if (Math.random() < 0.1) this.emit.fire.explode(1, hz.x + (Math.random() - 0.5) * hz.r, hz.y);
         if (hz.tick <= 0 && Math.hypot(p.x - hz.x, p.y - hz.y) < hz.r + p.r * 0.5) { hz.tick = 0.4; this.hurtPlayer(hz.dps * 0.4, { kind: 'fire', dot: true, bossName: 'огненный след' }); }
+      } else if (hz.kind === 'frost') {
+        // ледяной след / трясина: замедляет героя
+        if (Math.hypot(p.x - hz.x, p.y - hz.y) < hz.r + p.r * 0.5) p.slowT = Math.max(p.slowT, 0.3);
       } else {
         for (const e of this.enemies) if (!e.dead && Math.hypot(e.x - hz.x, e.y - hz.y) < hz.r + e.r) e.applySlow(0.4, 0.3);
       }
@@ -1527,7 +1827,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (!rt) return;
     const pal = this.zone.palette, p = this.player, cx = this.camX, cy = this.camY;
     rt.clear();
-    rt.fill(pal.darkness, pal.darkAlpha);
+    rt.fill(pal.darkness, Math.min(0.85, pal.darkAlpha + (this.endlessMods.has('dark') ? 0.12 : 0)));
     const L = this.lightImg;
     const draw = (x: number, y: number, r: number, a: number) => {
       const sx = x - cx, sy = y - cy;
@@ -1573,6 +1873,8 @@ export class GameScene extends Phaser.Scene implements GameHost {
     if (this.chest) marks.push({ x: this.chestPos.x / TILE, y: this.chestPos.y / TILE, c: '#ffd36b', r: 3 });
     if (this.portal) marks.push({ x: this.portalPos.x / TILE, y: this.portalPos.y / TILE, c: '#c08cff', r: 4.5 });
     if (this.boss && !this.boss.dead) marks.push({ x: this.boss.x / TILE, y: this.boss.y / TILE, c: '#40e0c0', r: 5 });
+    for (const mk of this.world.marks()) marks.push(mk);
+    UI.hud.setBuffs(this.world.buffList());
     UI.hud.drawMinimap(p.x / TILE, p.y / TILE, marks);
   }
 
@@ -1597,4 +1899,26 @@ export class GameScene extends Phaser.Scene implements GameHost {
       bloodMagic: d.flags.has('bloodMagic'),
     });
   }
+}
+
+/** Законы Пределов Нави — накапливаются с каждым пределом. */
+export const ENDLESS_MODS: Record<string, { name: string; desc: string }> = {
+  blood: { name: 'Кровавая луна', desc: '+30% урона нечисти' },
+  swarm: { name: 'Стая', desc: 'больше врагов в стаях' },
+  stone: { name: 'Каменная кожа', desc: 'все враги каменные' },
+  fire: { name: 'Огненная земля', desc: 'сильные враги оставляют огонь' },
+  haste: { name: 'Буйство Нави', desc: 'враги быстрее на 25%' },
+  dark: { name: 'Навья мгла', desc: 'вокруг темнее' },
+  elite: { name: 'Чемпионы', desc: 'больше чемпионских стай' },
+};
+export function endlessMods(tier: number): string[] {
+  const keys = Object.keys(ENDLESS_MODS);
+  const n = Math.min(4, 1 + Math.floor(tier / 2));
+  // детерминированно по номеру предела: один и тот же предел — те же законы
+  let seed = tier * 2654435761 >>> 0;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 4294967296; };
+  const pool = [...keys];
+  const out: string[] = [];
+  while (out.length < n && pool.length) out.push(pool.splice(Math.floor(rnd() * pool.length), 1)[0]);
+  return out;
 }

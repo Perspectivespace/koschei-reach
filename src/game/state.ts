@@ -24,6 +24,17 @@ export interface GameState {
   playTime: number;
   actCleared: boolean;
   introSeen: boolean;
+  /** Выбранная альтернатива навыка (вьюга вместо грома, чур вместо пера). */
+  alt: Partial<Record<SkillId, boolean>>;
+  /** Развилка уже предложена. */
+  choices: Partial<Record<SkillId, boolean>>;
+  seenEnemies: string[];
+  /** Пределы Нави: 0 — не начаты, иначе номер предела. */
+  endless: number;
+  endlessUnlocked: boolean;
+  endlessBest: number;
+  actTimes: number[];
+  likhoAct: number[];
 }
 
 export function newState(): GameState {
@@ -38,6 +49,7 @@ export function newState(): GameState {
     inventory: new Array(INVENTORY_SIZE).fill(null),
     passives: [], bonusPoints: 0, upgrades: {},
     act: 1, mapIndex: 0, tier: 0, bossesKilled: [], kills: 0, deaths: 0, playTime: 0, actCleared: false, introSeen: false,
+    alt: {}, choices: {}, seenEnemies: [], endless: 0, endlessUnlocked: false, endlessBest: 0, actTimes: [], likhoAct: [],
   };
 }
 
@@ -55,6 +67,8 @@ export function loadGame(): GameState | null {
     const s = JSON.parse(raw) as GameState;
     if (s.version !== 1) return null;
     while (s.inventory.length < INVENTORY_SIZE) s.inventory.push(null);
+    // поля этапа 4 для старых сохранений
+    s.alt ??= {}; s.choices ??= {}; s.seenEnemies ??= []; s.endless ??= 0; s.endlessUnlocked ??= false; s.endlessBest ??= 0; s.actTimes ??= []; s.likhoAct ??= [];
     // древо v3: узлы старого древа больше не существуют — очки возвращаются
     if (s.passives.some((id) => !PASSIVE_BY_ID[id])) s.passives = [];
     return s;

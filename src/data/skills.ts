@@ -54,3 +54,31 @@ export const SKILLS: Record<SkillId, SkillDef> = {
 };
 
 export const SKILL_ORDER: SkillId[] = ['staff', 'dash', 'thunder', 'feather'];
+
+/** Развилка навыков: на 3-м уровне — гром или вьюга (ПКМ/Q), на 5-м — перо или чур (E). */
+export const SKILL_ALT: Partial<Record<SkillId, SkillDef & { icon: string }>> = {
+  thunder: {
+    id: 'thunder', name: 'Морозная вьюга', keyHint: 'ПКМ / Q', unlockLevel: 3, mana: 16, cooldown: 2.2, dmgMult: 1.6, icon: 'sk_ice',
+    desc: 'Ледяная волна вокруг волхва: радиус 3 клетки, 160% урона, замедляет на 40%. Уже застуженных сковывает льдом на 0,8 с.',
+    upgrades: [
+      { name: 'Лютая стужа', desc: 'Радиус +30%', flag: 'thunderRadius' },
+      { name: 'Ледяные иглы', desc: 'Выпускает 8 ледяных игл во все стороны', flag: 'thunderChain' },
+    ],
+  },
+  feather: {
+    id: 'feather', name: 'Чур-оберег', keyHint: 'E', unlockLevel: 5, mana: 26, cooldown: 6, dmgMult: 0.9, icon: 'sk_chur',
+    desc: 'Ставит идол-оберег у курсора на 10 с: каждые 0,7 с бьёт молнией ближайшего врага (90% урона), рядом с ним волхв лечится на 2% здоровья в секунду.',
+    upgrades: [
+      { name: 'Крепкий чур', desc: 'Оберег стоит 16 с', flag: 'featherPierce' },
+      { name: 'Два чура', desc: 'Ставит сразу два оберега', flag: 'featherFan' },
+    ],
+  },
+};
+export const SKILL_ICON: Record<SkillId, string> = { staff: 'sk_staff', dash: 'sk_wind', thunder: 'sk_thunder', feather: 'sk_feather' };
+export function skillDef(st: { alt?: Partial<Record<SkillId, boolean>> }, id: SkillId): SkillDef {
+  return (st.alt?.[id] && SKILL_ALT[id]) || SKILLS[id];
+}
+export function skillIcon(st: { alt?: Partial<Record<SkillId, boolean>> }, id: SkillId): string {
+  const a = st.alt?.[id] ? SKILL_ALT[id] : undefined;
+  return a ? a.icon : SKILL_ICON[id];
+}

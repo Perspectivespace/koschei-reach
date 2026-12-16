@@ -1,5 +1,5 @@
 import { RARITY_COLOR, RARITY_NAME } from '../data/constants';
-import { UNIQUE_BY_ID, type Item } from '../data/items';
+import { RUNES, UNIQUE_BY_ID, type Item } from '../data/items';
 import { LOWER_IS_BETTER, STAT_LABEL, STAT_SHORT, type StatKey } from '../data/stats';
 import { baseOf, itemStats } from '../game/loot';
 import { esc } from './dom';
@@ -20,6 +20,10 @@ export function itemCard(it: Item, title?: string): string {
   if (b.implicit) for (const [k, v] of Object.entries(b.implicit)) s += `<div class="card-impl">${STAT_LABEL[k as StatKey](v as number)}</div>`;
   if (it.affixes.length) s += '<div class="card-sep"></div>';
   for (const a of it.affixes) s += `<div class="card-aff">${STAT_LABEL[a.stat](a.value)}</div>`;
+  if (it.rune) {
+    const r = RUNES[it.rune];
+    s += `<div class="card-rune"><img src="assets/icons/${r.icon}.png" alt=""> <b>${esc(r.name)}</b>: ${esc(r.desc)}</div>`;
+  }
   if (it.uniqueId) {
     const u = UNIQUE_BY_ID[it.uniqueId];
     s += `<div class="card-eff">${esc(u.effect)}</div><div class="card-lore">«${esc(u.lore)}»</div>`;

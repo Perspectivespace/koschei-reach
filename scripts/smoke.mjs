@@ -12,7 +12,7 @@ const ctx = await browser.newContext({ viewport: { width: 1280, height: 720 } })
 const errors = [];
 const watch = (page) => {
   page.on('console', (m) => { if (m.type() === 'error') errors.push('console: ' + m.text()); });
-  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message));
+  page.on('pageerror', (e) => errors.push('pageerror: ' + e.message + ' @ ' + (e.stack || '').split('\n').slice(1, 4).join(' | ')));
 };
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -41,10 +41,12 @@ async function bot(seconds, opts = {}) {
   const t0 = Date.now();
   let lastKey = null;
   while (Date.now() - t0 < seconds * 1000) {
+    const card = await page.$('.choice-card');
+    if (card) { await card.click(); await sleep(200); continue; }
     const info = await page.evaluate((god) => {
       const s = window.KR.scene, p = s.player;
       if (god) p.hp = Math.max(p.hp, s.d.maxHp * 0.6);
-      const ts = s.targets();
+      const ts = s.foes();
       let best = null, bd = 1e9;
       for (const t of ts) { const d = Math.hypot(t.x - p.x, t.y - p.y); if (d < bd) { bd = d; best = t; } }
       const cam = s.cameras.main;

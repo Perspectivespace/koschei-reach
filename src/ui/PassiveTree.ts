@@ -1,6 +1,6 @@
 import { BRANCHES, BRANCH_ANGLE, BRANCH_COLOR, BRANCH_ICON, BRANCH_NAME, PASSIVES, PASSIVE_BY_ID, canRefund, pathTo, type PassiveNode } from '../data/passives';
 import { iconUrl } from '../gfx/assets';
-import { SKILLS, SKILL_ORDER, SKILL_UPGRADE_LEVEL } from '../data/skills';
+import { SKILLS, SKILL_ALT, SKILL_ORDER, SKILL_UPGRADE_LEVEL, skillDef } from '../data/skills';
 import { sfx } from '../game/audio';
 import { passivePointsFree, passivePointsTotal } from '../game/state';
 import { esc, h } from './dom';
@@ -308,13 +308,23 @@ export class PassiveTreeUI {
 
     // ---- улучшения навыков (ур. 8)
     this.upEl.innerHTML = '';
+    // развилка навыков (3/5 ур.) — можно сменить бесплатно
+    const fork = h('div', { class: 'up-fork' });
+    for (const id of ['thunder', 'feather'] as const) {
+      if (!st.choices[id]) continue;
+      const cur = skillDef(st, id), other = st.alt[id] ? SKILLS[id] : SKILL_ALT[id]!;
+      const b = h('button', { class: 'up-btn' }, h('b', {}, cur.name + ' → ' + other.name), h('span', {}, 'Сменить развилку навыка (бесплатно)'));
+      b.addEventListener('click', () => { st.alt[id] = !st.alt[id]; sfx.click(); host.applyStateChange(); host.refreshSkills(); this.render(); });
+      fork.append(b);
+    }
+    if (fork.childElementCount) this.upEl.append(fork);
     if (st.level < SKILL_UPGRADE_LEVEL) {
       this.upEl.append(h('div', { class: 'up-locked' }, 'Улучшения навыков откроются на ' + SKILL_UPGRADE_LEVEL + ' уровне: у каждого навыка выбор из двух вариантов, менять можно бесплатно.'));
       return;
     }
     const grid = h('div', { class: 'up-grid' });
     for (const id of SKILL_ORDER) {
-      const def = SKILLS[id];
+      const def = skillDef(st, id);
       const row = h('div', { class: 'up-row' }, h('div', { class: 'up-name' }, def.name));
       def.upgrades.forEach((u, i) => {
         const b = h('button', { class: 'up-btn' + (st.upgrades[id] === i ? ' on' : '') }, h('b', {}, u.name), h('span', {}, u.desc));

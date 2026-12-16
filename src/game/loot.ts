@@ -1,5 +1,15 @@
 import { AFFIXES } from '../data/affixes';
-import { BASES, BASE_BY_ID, RARE_ITEM_A, RARE_ITEM_B, UNIQUES, UNIQUE_BY_ID, type Item, type Slot } from '../data/items';
+import { BASES, BASE_BY_ID, RARE_ITEM_A, RARE_ITEM_B, RUNES, UNIQUES, UNIQUE_BY_ID, type Item, type RuneId, type Slot } from '../data/items';
+
+/** Временная прибавка к шансу руны (святилище Чура). */
+let runeBonus = 0;
+export function setRuneBonus(v: number) { runeBonus = v; }
+/** Предмет с гарантированной руной. */
+export function rollRuneItem(ilvl: number): Item {
+  const it = rollItem(ilvl, Math.random() < 0.4 ? 'rare' : 'magic', Math.random() < 0.6 ? 'weapon' : 'ring');
+  it.rune = it.rune ?? pick(Object.keys(RUNES) as RuneId[]);
+  return it;
+}
 import type { Flag, StatBlock, StatKey } from '../data/stats';
 import type { Rarity } from '../data/constants';
 import { pick, rndInt, shuffle, uid, weighted } from './rng';
@@ -24,7 +34,10 @@ export function rollItem(ilvl: number, rarity: Exclude<Rarity, 'unique'>, slot?:
   const options = shuffle(AFFIXES.filter((a) => a.slots.includes(s)).map((a) => a.stat));
   const affixes = options.slice(0, n).map((stat) => ({ stat, value: rollAffixValue(stat, ilvl) }));
   const name = rarity === 'rare' ? `${pick(RARE_ITEM_A)} ${pick(RARE_ITEM_B)}` : base.name;
-  return { uid: uid(), baseId: base.id, name, slot: s, rarity, ilvl, dmg: base.dmg, armor: base.armor, affixes };
+  const it: Item = { uid: uid(), baseId: base.id, name, slot: s, rarity, ilvl, dmg: base.dmg, armor: base.armor, affixes };
+  const runeChance = rarity === 'rare' ? 0.22 : rarity === 'magic' ? 0.07 : 0;
+  if (s !== 'armor' && Math.random() < runeChance + runeBonus) it.rune = pick(Object.keys(RUNES) as RuneId[]);
+  return it;
 }
 
 export function makeUnique(id?: string, ilvl = 1): Item {
@@ -69,7 +82,9 @@ export function itemStats(item: Item): StatBlock {
 }
 
 export function itemFlags(item: Item): Flag[] {
-  return item.uniqueId ? UNIQUE_BY_ID[item.uniqueId]?.flags ?? [] : [];
+  const f: Flag[] = item.uniqueId ? [...(UNIQUE_BY_ID[item.uniqueId]?.flags ?? [])] : [];
+  if (item.rune) f.push(item.rune);
+  return f;
 }
 
 export function baseOf(item: Item) { return BASE_BY_ID[item.baseId]; }

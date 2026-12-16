@@ -13,7 +13,8 @@ export type Flag =
   | 'staffStun3' | 'unyielding' | 'igniteSpread' | 'bloodMagic' | 'postDashDmg'
   | 'extraDash' | 'dashSlowTrail' | 'koscheiNeedle' | 'perunChain' | 'bereginaBarrier'
   | 'staffCircle' | 'thunderChain' | 'thunderRadius' | 'featherPierce' | 'featherFan'
-  | 'stribogWave' | 'burnGround' | 'thunderStun' | 'perunVow' | 'koscheiBlood' | 'leshyPath' | 'svarog' | 'chur' | 'critIgnite' | 'wolfFrenzy';
+  | 'stribogWave' | 'burnGround' | 'thunderStun' | 'perunVow' | 'koscheiBlood' | 'leshyPath' | 'svarog' | 'chur' | 'critIgnite' | 'wolfFrenzy'
+  | 'runeIce' | 'runeFire' | 'runeThunder' | 'yagaBroom' | 'kladenets';
 
 export type StatBlock = Partial<Record<StatKey, number>>;
 

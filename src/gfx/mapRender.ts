@@ -9,15 +9,18 @@ function mk(w: number, h: number) {
   return { c, g: c.getContext('2d')! };
 }
 
-let TEX: { ground: CanvasImageSource; water: CanvasImageSource } | null = null;
-/** Бесшовные пиксель-арт текстуры земли и воды (грузятся в BootScene). */
-export function setMapTextures(ground: CanvasImageSource, water: CanvasImageSource) { TEX = { ground, water }; }
+type TexSet = { ground: CanvasImageSource; water: CanvasImageSource };
+let TEXS: Record<number, TexSet> = {};
+let TEX: TexSet | null = null;
+/** Бесшовные пиксель-арт текстуры земли и воды для каждого акта (грузятся в BootScene). */
+export function setMapTextures(sets: Record<number, TexSet>) { TEXS = sets; }
 
 /**
  * Рисует всю карту в один canvas: пиксельная текстура земли с оттенком зоны,
  * мокрая кромка берега, тёмная вода с бликами. Декор (деревья, камыш) — отдельными спрайтами.
  */
-export function renderMapCanvas(m: MapData, pal: Palette): HTMLCanvasElement {
+export function renderMapCanvas(m: MapData, pal: Palette, act = 1): HTMLCanvasElement {
+  TEX = TEXS[act] ?? TEXS[1] ?? null;
   const W = m.w * TILE, H = m.h * TILE;
   const r = mulberry32(m.seed ^ 0x9e3779b9);
   const out = mk(W, H);

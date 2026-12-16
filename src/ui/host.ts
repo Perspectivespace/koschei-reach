@@ -7,4 +7,5 @@ export interface GameHost {
   d: Derived;
   applyStateChange(): void;
   discardItem(item: Item): void;
+  refreshSkills(): void;
 }

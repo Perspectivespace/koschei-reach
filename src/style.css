@@ -295,3 +295,22 @@ html, body, button, #ui, .card, .tooltip { font-size-adjust: 0.56; letter-spacin
 .tree-card .card-lore { font-size: 14px; }
 .tree-foot { font-size: 14px; }
 .tf-ok { color: #7ee07e; } .tf-no { color: #ff7a6a; }
+/* ===== этап 4: события, баффы, развилки, руны ===== */
+.objective { position: absolute; left: 0; top: 118px; min-width: 330px; padding: 6px 12px; background: linear-gradient(90deg, #2a1636ee, #2a163600); border-left: 3px solid #c08aff; color: #ecdcff; font-size: 16px; letter-spacing: .5px; animation: objpulse 1.6s ease-in-out infinite; }
+.objective.hidden { display: none; }
+@keyframes objpulse { 50% { border-left-color: #f2d24b; } }
+.buffs { display: flex; gap: 6px; min-height: 0; }
+.buff { position: relative; width: 34px; height: 34px; border: 1px solid #c9a85a; border-radius: 5px; background: #0c1114e6; box-shadow: 0 0 10px #f2d24b33; }
+.buff img { width: 100%; height: 100%; image-rendering: pixelated; border-radius: 4px; }
+.buff span { position: absolute; right: -4px; bottom: -6px; font-size: 13px; color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000; }
+.modal.choice { max-width: 900px; }
+.choice-row { display: flex; gap: 16px; justify-content: center; margin-top: 14px; }
+.choice-card { width: 250px; display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 16px 14px; background: linear-gradient(#141c20, #0a0f12); border: 1px solid #5a4a2c; border-radius: 8px; color: var(--ink); cursor: pointer; font-family: inherit; transition: transform .12s, border-color .12s, box-shadow .12s; }
+.choice-card:hover { transform: translateY(-4px); border-color: var(--gold2); box-shadow: 0 0 22px #f2d24b44; }
+.choice-card img { width: 72px; height: 72px; image-rendering: pixelated; border: 1px solid #3a3222; border-radius: 6px; }
+.choice-card b { font-size: 20px; color: var(--gold2); font-weight: normal; letter-spacing: 1px; }
+.choice-card span { font-size: 14px; line-height: 1.3; color: #c8c2b0; }
+.card-rune { margin-top: 6px; font-size: 12px; color: #ffb86b; display: flex; gap: 6px; align-items: flex-start; }
+.card-rune img { width: 20px; height: 20px; image-rendering: pixelated; flex: none; }
+.up-fork { display: flex; gap: 8px; margin-bottom: 8px; }
+.up-fork .up-btn { flex: 1; }

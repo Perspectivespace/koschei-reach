@@ -39,6 +39,7 @@ export class TitleScene extends Phaser.Scene {
     const showTitle = () => UI.screens.title({
       hasSave: hasSave(),
       onContinue: () => { const s = loadGame(); if (s) this.startGame(s); },
+      endless: loadGame()?.endlessUnlocked ? () => { const s = loadGame(); if (s) { s.endless = Math.max(1, s.endless || s.endlessBest || 1); s.mapIndex = 0; this.startGame(s); } } : undefined,
       onNew: () => {
         const s = newState();
         UI.screens.intro(() => { s.introSeen = true; this.startGame(s); });
@@ -60,7 +61,24 @@ export class TitleScene extends Phaser.Scene {
   /** ?dev=map|boss|lvl8 — быстрый старт для автотестов и скриншотов (сохранение не трогает). */
   private startDev(mode: string) {
     const s = newState();
-    if (mode === 'boss' || mode === 'lvl8') {
+    s.choices = { thunder: true, feather: true };
+    const late: Record<string, { act: number; map: number; level: number; endless?: number }> = {
+      act2: { act: 2, map: 0, level: 9 }, yaga: { act: 2, map: 3, level: 11 },
+      act3: { act: 3, map: 0, level: 12 }, koschei: { act: 3, map: 3, level: 14 },
+      endless: { act: 3, map: 0, level: 15, endless: 1 },
+    };
+    if (late[mode]) {
+      const c = late[mode];
+      s.act = c.act; s.mapIndex = c.map; s.level = c.level; s.endless = c.endless ?? 0; s.endlessUnlocked = !!c.endless;
+      const il = c.level;
+      s.equipment.weapon = rollItem(il, 'rare', 'weapon');
+      s.equipment.armor = rollItem(il, 'rare', 'armor');
+      s.equipment.ring1 = rollItem(il, 'magic', 'ring');
+      s.equipment.ring2 = rollItem(il, 'magic', 'ring');
+      s.passives = ['thunder_e1', 'thunder_m1', 'thunder_m2', 'thunder_nM', 'fire_e1', 'fire_m1', 'root_e1', 'root_m1', 'wind_e1', 'wind_m1'].slice(0, c.level - 2);
+      s.upgrades = { thunder: 1, feather: 1 };
+      s.bossesKilled = ['vodyanik@0'];
+    } else if (mode === 'boss' || mode === 'lvl8') {
       s.level = mode === 'boss' ? 7 : 8;
       s.equipment.weapon = rollItem(6, 'rare', 'weapon');
       s.equipment.armor = makeUnique('beregina', 5);

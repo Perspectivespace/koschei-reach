@@ -14,7 +14,11 @@ export class BootScene extends Phaser.Scene {
     createTextures(this);
     createAnims(this);
     const src = (k: string) => this.textures.get(k).getSourceImage() as HTMLImageElement;
-    setMapTextures(src('tex_ground'), src('tex_water'));
+    setMapTextures({
+      1: { ground: src('tex_ground'), water: src('tex_water') },
+      2: { ground: src('tex_forest'), water: src('tex_water_forest') },
+      3: { ground: src('tex_pogost'), water: src('tex_water_pogost') },
+    });
     try { await Promise.all(['16px Tiny5', '16px Handjet', '600 16px Handjet'].map((f) => document.fonts.load(f, 'Ая'))); } catch { /* шрифт не обязателен */ }
     document.getElementById('boot')?.remove();
     this.scene.start('Title');

@@ -65,6 +65,18 @@ export const UNIQUES: UniqueDef[] = [
     effect: 'Барьер на 40 здоровья, восстанавливается через 6 с без урона', lore: 'Вышита обережным узором.' },
   { id: 'svyatogor', name: 'Кольчуга Святогора', baseId: 'armor3', armor: 30, stats: { armorPct: 80, moveSpeedPct: -15, meleePct: 20 }, flags: [],
     effect: 'Тяжела, как земная тяга', lore: 'Не держит её мать сыра земля.' },
+  // Акт II — Лихолесье
+  { id: 'broom', name: 'Помело Бабы-Яги', baseId: 'staff3', dmg: [13, 20], stats: { castSpeedPct: 20, moveSpeedPct: 10 }, flags: ['yagaBroom'],
+    effect: 'Шаг Ветра оставляет огненный след', lore: 'Пестом погоняет, помелом след заметает.' },
+  { id: 'bayunCoat', name: 'Шуба Кота Баюна', baseId: 'armor2', armor: 24, stats: { evasion: 12, manaRegen: 2 }, flags: [],
+    effect: '12% шанса уклониться от удара', lore: 'Мурлычет так, что враг засыпает на ходу.' },
+  // Акт III — Кощеев Погост
+  { id: 'kladenets', name: 'Меч-кладенец', baseId: 'axe2', dmg: [16, 23], stats: { meleePct: 40, critChance: 5 }, flags: ['kladenets'],
+    effect: 'Каждый 4-й удар посылает рассекающую волну', lore: 'Сам рубит, сам сечёт.' },
+  { id: 'koscheiRing', name: 'Перстень Кощея', baseId: 'ring3', stats: { spellPct: 35, lifeOnKill: 3, maxHpPct: -10 }, flags: ['unyielding'],
+    effect: 'Смертельный удар оставляет 1 здоровья (раз в 30 с)', lore: 'Смерть его не здесь — она далеко.' },
+  { id: 'voevoda', name: 'Броня навьего воеводы', baseId: 'armor3', armor: 46, stats: { armorPct: 50, maxHp: 40, dmgTakenPct: -8 }, flags: [],
+    effect: 'Холодная, как могильный курган', lore: 'Воевода служил Кощею триста лет.' },
 ];
 
 export const UNIQUE_BY_ID: Record<string, UniqueDef> = Object.fromEntries(UNIQUES.map((u) => [u.id, u]));
@@ -82,7 +94,16 @@ export interface Item {
   armor?: number;
   affixes: AffixRoll[];
   uniqueId?: string;
+  /** Руна — меняет поведение навыка. */
+  rune?: RuneId;
 }
+
+export type RuneId = 'runeIce' | 'runeFire' | 'runeThunder';
+export const RUNES: Record<RuneId, { name: string; desc: string; icon: string }> = {
+  runeIce: { name: 'Руна Мороза', desc: 'Посох раскалывает лёд: удары студят врагов, по застуженным +40% урона. Вьюга шире на 25%', icon: 'rune_ice' },
+  runeFire: { name: 'Руна Жара', desc: 'Жар-перо взрывается при попадании (60% урона по области). Чур-оберег поджигает', icon: 'rune_fire' },
+  runeThunder: { name: 'Руна Грома', desc: 'Шаг Ветра завершается разрядом молнии вокруг (120% урона)', icon: 'rune_thunder' },
+};
 
 // Имена редких предметов: «Шёпот Омута», «Клык Нави»
 export const RARE_ITEM_A = ['Гибель', 'Песнь', 'Зов', 'Шёпот', 'Клык', 'Слеза', 'Тень', 'Жар', 'Коготь', 'Вой', 'Сон', 'Оберег', 'Заговор', 'Печать'];
