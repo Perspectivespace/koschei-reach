@@ -48,8 +48,24 @@ export function rollItem(ilvl: number, rarity: Exclude<Rarity, 'unique'>, slot?:
   return it;
 }
 
-export function makeUnique(id?: string, ilvl = 1): Item {
-  const u = id ? UNIQUE_BY_ID[id] : pick(UNIQUES);
+/** Случайные уники по актам: общие + уники акта (в Акте II — ещё «Кистень Соловья» и «Оберег Мокоши»). */
+export const ACT_UNIQUES: Record<number, string[]> = {
+  1: ['igla', 'likho', 'perun', 'pero', 'veles', 'klubok', 'beregina', 'svyatogor'],
+  2: ['igla', 'likho', 'perun', 'pero', 'veles', 'klubok', 'beregina', 'svyatogor', 'solovei', 'mokosh'],
+};
+ACT_UNIQUES[3] = UNIQUES.map((u) => u.id);
+/** Гарантированный уник со стража акта. */
+export const BOSS_UNIQUES: Record<number, string[]> = {
+  2: ['broom', 'bayunCoat', 'solovei', 'mokosh'],
+  3: ['kladenets', 'koscheiRing', 'voevoda'],
+};
+export function randomUniqueId(act?: number): string {
+  const pool = act ? ACT_UNIQUES[Math.min(3, Math.max(1, act))] : undefined;
+  return pool ? pick(pool) : pick(UNIQUES).id;
+}
+
+export function makeUnique(id?: string, ilvl = 1, act?: number): Item {
+  const u = UNIQUE_BY_ID[id ?? randomUniqueId(act)];
   const base = BASE_BY_ID[u.baseId];
   const k = baseScale(base.slot, ilvl, base.minLevel);
   const ua = u.armor ?? base.armor;
@@ -62,12 +78,13 @@ export function makeUnique(id?: string, ilvl = 1): Item {
 }
 
 /** Сколько и каких предметов выпадает с врага. itemFind — % к шансу. */
-export function rollDrops(source: DropSource, ilvl: number, itemFind: number): Item[] {
+/** champion — вожак элитной пачки: +4% к шансу уники. act — для выбора пула случайных уников. */
+export function rollDrops(source: DropSource, ilvl: number, itemFind: number, act?: number, champion = false): Item[] {
   const f = 1 + itemFind / 100;
   const out: Item[] = [];
   const roll = (table: readonly (readonly [Rarity, number])[]) => {
     const r = weighted(table);
-    out.push(r === 'unique' ? makeUnique(undefined, ilvl) : rollItem(ilvl, r));
+    out.push(r === 'unique' ? makeUnique(undefined, ilvl, act) : rollItem(ilvl, r));
   };
   if (source === 'normal') {
     if (Math.random() < 0.04 * f) roll([['normal', 55], ['magic', 42], ['rare', 3]]);
@@ -75,6 +92,7 @@ export function rollDrops(source: DropSource, ilvl: number, itemFind: number): I
     if (Math.random() < 0.25 * f) roll([['normal', 30], ['magic', 58], ['rare', 12]]);
   } else if (source === 'rare') {
     roll([['magic', 60], ['rare', 37], ['unique', 3]]);
+    if (champion && Math.random() < 0.04) out.push(makeUnique(undefined, ilvl, act));
     if (Math.random() < 0.35 * f) roll([['magic', 70], ['rare', 30]]);
   } else if (source === 'chest') {
     roll([['magic', 70], ['rare', 30]]);

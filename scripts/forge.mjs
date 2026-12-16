@@ -28,6 +28,25 @@ const w0 = await page.evaluate(() => {
   return got;
 });
 ok(w0 >= 4, 'живая вода падает с редких врагов: ' + w0 + ' из 12');
+// уники Акта II «Кистень Соловья» и «Оберег Мокоши» выпадают
+const uq = await page.evaluate(() => {
+  const L = window.KR.loot; const N = 40000;
+  const cnt = (fn) => { const c = { solovei: 0, mokosh: 0, uniq: 0, n: 0 }; for (let i = 0; i < N; i++) { const d = fn(); for (const it of d) { c.n++; if (it.rarity === 'unique') { c.uniq++; if (it.uniqueId === 'solovei') c.solovei++; if (it.uniqueId === 'mokosh') c.mokosh++; } } } return c; };
+  return {
+    yaga: L.BOSS_UNIQUES[2],
+    rare2: cnt(() => L.rollDrops('rare', 6, 0, 2)),
+    champ2: cnt(() => L.rollDrops('rare', 6, 100, 2, true)),
+    rare1: cnt(() => L.rollDrops('rare', 3, 0, 1)),
+    likho2: cnt(() => [L.makeUnique(undefined, 6, 2)]),
+  };
+});
+const pct = (x) => (100 * x / 40000).toFixed(2) + '%';
+ok(uq.yaga.includes('solovei') && uq.yaga.includes('mokosh'), 'Баба-Яга: пул уников ' + uq.yaga.join(', '));
+ok(uq.rare2.solovei > 0 && uq.rare2.mokosh > 0, 'редкие Акта II: Соловей ' + pct(uq.rare2.solovei) + ', Мокошь ' + pct(uq.rare2.mokosh) + ', уники всего ' + pct(uq.rare2.uniq));
+ok(uq.champ2.uniq > uq.rare2.uniq * 1.5 && uq.champ2.solovei > 0, 'вожаки Акта II: уники ' + pct(uq.champ2.uniq) + ' против ' + pct(uq.rare2.uniq) + ' у редких');
+ok(uq.likho2.solovei > 0 && uq.likho2.mokosh > 0, 'Лихо в Акте II: Соловей ' + pct(uq.likho2.solovei) + ', Мокошь ' + pct(uq.likho2.mokosh));
+ok(uq.rare1.solovei === 0 && uq.rare1.mokosh === 0, 'в Акте I уники Акта II не выпадают');
+
 await page.keyboard.press('i');
 await page.waitForSelector('.inventory:not(.hidden) .forge');
 ok(await page.isVisible('text=Живая вода: 10'), 'счётчик живой воды в окне персонажа');

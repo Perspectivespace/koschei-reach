@@ -12,7 +12,7 @@ import { Enemy, type EnemyRarity } from '../entities/Enemy';
 import type { Target } from '../entities/types';
 import { makeBoss } from '../entities/bosses';
 import { sfx } from '../game/audio';
-import { makeUnique, rollDrops, rollItem } from '../game/loot';
+import { BOSS_UNIQUES, makeUnique, rollDrops, rollItem } from '../game/loot';
 import { bfs, generateArena, generateMap, type MapData } from '../game/mapgen';
 import { pick, rndInt, shuffle, weighted } from '../game/rng';
 import { addToInventory, passivePointsFree, saveGame, type GameState } from '../game/state';
@@ -256,7 +256,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     sfx.startAmbient();
     saveGame(this.state);
 
-    (window as unknown as { KR: unknown }).KR = { scene: this, state: this.state, world: this.world, loot: { rollItem, makeUnique } };
+    (window as unknown as { KR: unknown }).KR = { scene: this, state: this.state, world: this.world, loot: { rollItem, makeUnique, rollDrops, BOSS_UNIQUES } };
     this.game.events.emit('kr-ready');
   }
 
@@ -1017,7 +1017,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
   flash(x: number, y: number, r: number) { this.flashes.push({ x, y, r, a: 1 }); }
   addLight(x: number, y: number, _a = 0.5) { this.mushrooms.push({ x, y }); }
   markBlocked(x: number, y: number) { const m = this.map, tx = Math.floor(x / TILE), ty = Math.floor(y / TILE); if (tx >= 0 && ty >= 0 && tx < m.w && ty < m.h && m.grid[ty * m.w + tx] === 0) m.grid[ty * m.w + tx] = 2; }
-  dropUnique(id: string | undefined, x: number, y: number) { this.dropItem(makeUnique(id, this.zoneLevel), x, y); }
+  dropUnique(id: string | undefined, x: number, y: number) { this.dropItem(makeUnique(id, this.zoneLevel, this.endless ? 3 : this.act), x, y); }
   pushPlayer(ang: number, force: number) { const p = this.player; this.moveCircle(p, Math.cos(ang) * force * 0.15, Math.sin(ang) * force * 0.15, p.r); }
   onEnemySeen(e: Enemy) {
     const st = this.state, def = e.def;
@@ -1163,7 +1163,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     p.flaskProg += e.rarity === 'rare' ? 8 : e.rarity === 'magic' ? 3 : 1;
     while (p.flaskProg >= 12) { p.flaskProg -= 12; if (p.flask < 3) p.flask++; else { p.flaskProg = 0; break; } }
     if (!e.minion && e.def.behavior !== 'vessel') {
-      let drops = rollDrops(e.rarity, this.zoneLevel, d.s.itemFind + this.world.itemFindBonus() + (e.champion ? 100 : 0));
+      let drops = rollDrops(e.rarity, this.zoneLevel, d.s.itemFind + this.world.itemFindBonus() + (e.champion ? 100 : 0), this.endless ? 3 : this.act, !!e.champion);
       // защита от «пустых» серий: после 10 убийств без добычи что-то обязательно выпадет
       if (drops.length) this.dryKills = 0;
       else if (++this.dryKills >= 10) { this.dryKills = 0; drops = [rollItem(this.zoneLevel, Math.random() < 0.75 ? 'magic' : 'normal')]; }
@@ -1472,7 +1472,8 @@ export class GameScene extends Phaser.Scene implements GameHost {
       }
     }
     this.addXp(this.zone.boss.xp * (1 + 0.5 * st.tier) * (this.endless ? 1 + 0.3 * this.endless : 1));
-    const uniq = this.act === 2 ? pick(['broom', 'bayunCoat']) : this.act === 3 ? pick(['kladenets', 'koscheiRing', 'voevoda']) : undefined;
+    const pool = this.endless ? undefined : BOSS_UNIQUES[this.act];
+    const uniq = pool ? pick(pool) : undefined;
     this.dropItem(makeUnique(uniq, this.zoneLevel), b.x - 30, b.y);
     this.dropItem(rollItem(this.zoneLevel, 'rare'), b.x + 30, b.y);
     this.dropItem(rollItem(this.zoneLevel, 'magic'), b.x, b.y + 30);
