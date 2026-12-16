@@ -193,6 +193,44 @@ for (const mode of ['act2', 'act3']) {
   await pg.close();
 }
 
+// вставляется в smoke перед итоговой строкой ошибок
+// 5. Регрессия: многократное нажатие E во всех вариантах развилки не замораживает игру
+{
+  const pg = await ctx.newPage();
+  watch(pg);
+  const alive = async () => Promise.race([
+    pg.evaluate(() => new Promise((res) => { const t0 = window.KR.scene.gameTime; const iv = setInterval(() => { if (window.KR.scene.gameTime > t0) { clearInterval(iv); res(true); } }, 40); })).catch(() => false),
+    sleep(4000).then(() => false),
+  ]);
+  for (const mode of ['map', 'act2', 'act3', 'yaga', 'koschei']) {
+    await pg.goto(url + (url.includes('?') ? '&' : '?') + 'dev=' + mode, { waitUntil: 'load' });
+    await pg.waitForFunction(() => window.KR && window.KR.scene && window.KR.scene.player, null, { timeout: 20000 });
+    await sleep(mode === 'yaga' || mode === 'koschei' ? 3500 : 1200);
+    for (const variant of ['chur', 'feather']) {
+      await pg.evaluate((v) => { const s = window.KR.scene; s.state.choices.feather = true; s.state.alt.feather = v === 'chur'; s.state.choices.thunder = true; s.state.alt.thunder = v === 'chur'; s.refreshSkills(); }, variant);
+      let ok = true, maxTotems = 0;
+      for (let i = 0; i < 12 && ok; i++) {
+        await pg.evaluate((i) => {
+          const s = window.KR.scene, p = s.player;
+          // часть нажатий — с веером (2 тотема) и руной огня, часть — сразу после смены развилки
+          s.state.upgrades.feather = i % 3 === 0 ? 1 : undefined; s.applyStateChange();
+          if (i === 6) { s.state.alt.feather = !s.state.alt.feather; s.refreshSkills(); s.state.alt.feather = !s.state.alt.feather; s.refreshSkills(); }
+          p.cd.feather = 0; p.cd.thunder = 0; p.mana = s.d.maxMana; p.hp = s.d.maxHp;
+          if (s.boss) { p.x = s.boss.x + 150; p.y = s.boss.y + 60; }
+        }, i);
+        await pg.mouse.move(660 + (i % 4) * 20, 370);
+        await Promise.race([pg.keyboard.press('KeyE'), sleep(3000)]);
+        if (i % 2 === 0) await Promise.race([pg.keyboard.press('KeyQ'), sleep(3000)]);
+        ok = await alive();
+        if (ok) maxTotems = Math.max(maxTotems, await pg.evaluate(() => window.KR.scene.churs.filter((c) => c.totem).length));
+      }
+      console.log('E regression', mode, variant, ok ? 'ok' : 'FROZEN', 'maxTotems', maxTotems);
+      if (!ok) { errors.push('freeze: E in ' + mode + ' / ' + variant); break; }
+    }
+  }
+  await pg.close().catch(() => {});
+}
+
 console.log('errors', errors.length, errors.slice(0, 15));
 await browser.close();
 process.exit(errors.length ? 1 : 0);

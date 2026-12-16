@@ -730,6 +730,13 @@ export class GameScene extends Phaser.Scene implements GameHost {
   }
 
   /** «Чуров круг»: идол-чур встаёт рядом и бьёт молнией ближайших врагов. */
+  private removeChur(c: Chur) {
+    this.emit.soul.explode(8, c.x, c.y - 20);
+    const img = c.img, glow = c.glow;
+    this.tweens.killTweensOf(img);
+    this.tweens.add({ targets: [img, glow], alpha: 0, duration: 250, onComplete: () => { img.destroy(); glow.destroy(); } });
+  }
+
   private updateChurs(dt: number) {
     const p = this.player, d = this.d;
     if (d.flags.has('chur') && !p.dead) {
@@ -927,9 +934,15 @@ export class GameScene extends Phaser.Scene implements GameHost {
       this.emit.bolt.explode(14, x, y - 20);
       this.churs.push({ img, glow, x, y, t: life, zap: 0.3, totem: true, fire: d.flags.has('runeFire') });
     }
-    while (this.churs.filter((c) => c.totem).length > n) {
-      const c = this.churs.find((q) => q.totem)!;
-      c.t = 0;
+    // лишние старые тотемы убираем сразу (раньше здесь ставили t = 0, но тотем оставался
+    // в списке до следующего кадра — цикл не заканчивался и игра зависала)
+    let extra = this.churs.filter((c) => c.totem).length - n;
+    for (let i = 0; i < this.churs.length && extra > 0; i++) {
+      const c = this.churs[i];
+      if (!c.totem) continue;
+      this.removeChur(c);
+      this.churs.splice(i, 1);
+      i--; extra--;
     }
   }
 
