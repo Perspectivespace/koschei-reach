@@ -28,6 +28,8 @@ export interface GameState {
   alt: Partial<Record<SkillId, boolean>>;
   /** Развилка уже предложена. */
   choices: Partial<Record<SkillId, boolean>>;
+  /** «Живая вода» — валюта кузни Сварога. */
+  water: number;
   seenEnemies: string[];
   /** Пределы Нави: 0 — не начаты, иначе номер предела. */
   endless: number;
@@ -49,7 +51,7 @@ export function newState(): GameState {
     inventory: new Array(INVENTORY_SIZE).fill(null),
     passives: [], bonusPoints: 0, upgrades: {},
     act: 1, mapIndex: 0, tier: 0, bossesKilled: [], kills: 0, deaths: 0, playTime: 0, actCleared: false, introSeen: false,
-    alt: {}, choices: {}, seenEnemies: [], endless: 0, endlessUnlocked: false, endlessBest: 0, actTimes: [], likhoAct: [],
+    alt: {}, choices: {}, water: 0, seenEnemies: [], endless: 0, endlessUnlocked: false, endlessBest: 0, actTimes: [], likhoAct: [],
   };
 }
 
@@ -68,7 +70,7 @@ export function loadGame(): GameState | null {
     if (s.version !== 1) return null;
     while (s.inventory.length < INVENTORY_SIZE) s.inventory.push(null);
     // поля этапа 4 для старых сохранений
-    s.alt ??= {}; s.choices ??= {}; s.seenEnemies ??= []; s.endless ??= 0; s.endlessUnlocked ??= false; s.endlessBest ??= 0; s.actTimes ??= []; s.likhoAct ??= [];
+    s.alt ??= {}; s.choices ??= {}; s.water ??= 0; s.seenEnemies ??= []; s.endless ??= 0; s.endlessUnlocked ??= false; s.endlessBest ??= 0; s.actTimes ??= []; s.likhoAct ??= [];
     // древо v3: узлы старого древа больше не существуют — очки возвращаются
     if (s.passives.some((id) => !PASSIVE_BY_ID[id])) s.passives = [];
     return s;

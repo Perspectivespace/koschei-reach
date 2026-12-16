@@ -181,7 +181,8 @@ export class World {
         if (e) e.aggro = true;
       }
     } else if (r < 0.42) this.dropPotion(b.x, b.y);
-    else if (r < (big ? 0.7 : 0.52)) s.dropItem(rollItem(lvl, Math.random() < 0.3 ? 'magic' : 'normal'), b.x, b.y);
+    else if (r < (big ? 0.6 : 0.47)) s.gainWater(1, b.x, b.y);
+    else if (r < (big ? 0.75 : 0.55)) s.dropItem(rollItem(lvl, Math.random() < 0.3 ? 'magic' : 'normal'), b.x, b.y);
   }
 
   // ---------- зелья ----------
@@ -278,10 +279,12 @@ export class World {
       ev.img.clearTint().setTint(0x888888);
       for (const it of rollDrops('chest', s.zoneLevel + 1, s.d.s.itemFind + this.itemFindBonus())) s.dropItem(it, ev.x, ev.y + 10);
       s.dropItem(rollItem(s.zoneLevel + 1, 'rare'), ev.x, ev.y + 10);
+      s.gainWater(2, ev.x, ev.y);
       this.dropPotion(ev.x + 30, ev.y + 20);
       UI.hud.toast('Засада отбита — сундук открыт', 'loot');
     } else {
       ev.img.setTint(0xffe0a0);
+      s.gainWater(2, ev.x, ev.y);
       s.offerChoice('Обряд завершён', 'Духи капища предлагают дар — выбери один:', [
         { icon: 'staff3', name: 'Дар Велеса', desc: 'Редкий предмет на 2 уровня выше', fn: () => s.dropItem(rollItem(s.zoneLevel + 2, 'rare'), ev.x, ev.y + 20) },
         { icon: 'rune_fire', name: 'Дар Сварога', desc: 'Предмет с руной, меняющей навык', fn: () => s.dropItem(rollRuneItem(s.zoneLevel + 1), ev.x, ev.y + 20) },

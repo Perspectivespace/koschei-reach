@@ -68,7 +68,7 @@ export const ZONES: ZoneDef[] = [
       { name: 'Бурелом', fill: 0.49, size: 62, rooms: 8, enemies: [{ id: 'volkolak', w: 2 }, { id: 'gus', w: 2 }, { id: 'bayun', w: 2 }, { id: 'leshy', w: 2 }, { id: 'mavka', w: 1 }], totems: 2 },
     ],
     enemies: [ { id: 'volkolak', w: 3 }, { id: 'gus', w: 2 }, { id: 'bayun', w: 2 }, { id: 'leshy', w: 1 }, { id: 'upyr', w: 1 }, { id: 'vedma', w: 1 } ],
-    boss: { id: 'yaga', name: 'Баба-Яга', hp: 7000, arena: 'Избушка', xp: 1200 },
+    boss: { id: 'yaga', name: 'Баба-Яга', hp: 5600, arena: 'Избушка', xp: 1200 },
   },
   {
     act: 3, id: 'pogost', name: 'Кощеев Погост', subtitle: 'Акт III', available: true, xpMult: 2.2, levelBase: 9,

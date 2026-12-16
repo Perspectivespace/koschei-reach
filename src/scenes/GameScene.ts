@@ -5,7 +5,7 @@ import type { Item } from '../data/items';
 import { MODIFIERS, type ModId } from '../data/modifiers';
 import { World } from '../game/World';
 import type { BossLike } from '../entities/types';
-import { SKILLS, SKILL_ALT, skillDef, skillIcon, type SkillId } from '../data/skills';
+import { SKILLS, SKILL_ALT, SKILL_UPGRADE_LEVEL, skillDef, skillIcon, type SkillId } from '../data/skills';
 import { XP_REWARD, xpToNext } from '../data/xp';
 import { ZONES, type ZoneDef } from '../data/zones';
 import { Enemy, type EnemyRarity } from '../entities/Enemy';
@@ -458,7 +458,8 @@ export class GameScene extends Phaser.Scene implements GameHost {
     const blockedByScreen = UI.screens.active !== null;
     switch (e.code) {
       case 'Escape':
-        if (UI.inv.isOpen || UI.tree.isOpen) UI.closePanels();
+        if (UI.inv.isOpen && UI.inv.forgeMode) UI.inv.cancelForge();
+        else if (UI.inv.isOpen || UI.tree.isOpen) UI.closePanels();
         else if (UI.screens.active === 'pause') this.closePause();
         else if (!blockedByScreen) this.openPause();
         break;
@@ -985,6 +986,19 @@ export class GameScene extends Phaser.Scene implements GameHost {
     UI.screens.choice(title, sub, opts, () => { UI.screens.hide(); this.applyStateChange(); });
   }
 
+  /** «Живая вода» для кузни Сварога (окно персонажа, I). */
+  gainWater(n: number, x: number, y: number) {
+    const st = this.state;
+    const first = st.water === 0 && !st.bossesKilled.length && !this.waterHinted;
+    st.water += n;
+    this.floatText(x, y - 50, '+' + n + ' живая вода', '#7fe8ff', 16);
+    this.emit.water.explode(12, x, y - 20);
+    sfx.pickup(false);
+    if (first) { this.waterHinted = true; UI.hud.toast('Живая вода! Открой окно персонажа (I) — кузня Сварога закаляет и перековывает вещи', 'good'); }
+    saveGame(st);
+  }
+  private waterHinted = false;
+
   /** Общий лимит ведьм: между началами колдовства любых ведьм/Баюнов не меньше 2,2 с. */
   casterGate = 0;
   casterCanCast() { return this.gameTime >= this.casterGate; }
@@ -1154,6 +1168,10 @@ export class GameScene extends Phaser.Scene implements GameHost {
       if (drops.length) this.dryKills = 0;
       else if (++this.dryKills >= 10) { this.dryKills = 0; drops = [rollItem(this.zoneLevel, Math.random() < 0.75 ? 'magic' : 'normal')]; }
       for (const it of drops) this.dropItem(it, e.x, e.y);
+      // живая вода: редкие — почти всегда, чемпионы и магические — иногда
+      const wch = e.rarity === 'rare' ? 0.65 : e.rarity === 'magic' ? 0.08 : 0.006;
+      const wn = (Math.random() < wch ? 1 : 0) + (e.champion && Math.random() < 0.35 ? 1 : 0) + (e.def.behavior === 'brute' ? 1 : 0);
+      if (wn) this.gainWater(wn, e.x, e.y);
     }
     if (e.mods.has('explosive')) {
       const x = e.x, y = e.y, dmg = e.dmg * 1.6;
@@ -1243,7 +1261,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
         if (SKILL_ALT[s.id] && !st.choices[s.id]) this.later(0.9, () => this.offerSkillChoice(s.id));
         else this.later(0.6, () => UI.hud.toast(`Новый навык: ${s.name} (${s.keyHint})`, 'good'));
       }
-      if (st.level === 8) this.later(1.2, () => UI.hud.toast('Открыты улучшения навыков — загляни в древо (P)', 'good'));
+      if (st.level === SKILL_UPGRADE_LEVEL) this.later(1.2, () => UI.hud.toast('Открыты улучшения навыков — загляни в древо (P)', 'good'));
     }
     if (leveled) {
       this.d = computeDerived(st);
@@ -1382,6 +1400,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
       sfx.drop('rare');
       this.emit.gold.explode(24, this.chestPos.x, this.chestPos.y - 10);
       for (const it of rollDrops('chest', this.zoneLevel, this.d.s.itemFind)) this.dropItem(it, this.chestPos.x, this.chestPos.y + 10);
+      this.gainWater(1, this.chestPos.x, this.chestPos.y);
       UI.hud.toast('Тайник волхвов открыт', 'loot');
     }
   }
@@ -1458,6 +1477,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
     this.dropItem(rollItem(this.zoneLevel, 'rare'), b.x + 30, b.y);
     this.dropItem(rollItem(this.zoneLevel, 'magic'), b.x, b.y + 30);
     this.world.dropPotion(b.x + 40, b.y + 40, 'red');
+    this.gainWater(3, b.x, b.y);
     saveGame(st);
     const nextAvail = this.act < 3 && ZONES[this.act]?.available;
     this.later(2.2, () => {

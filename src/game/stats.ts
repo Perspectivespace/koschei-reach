@@ -1,6 +1,6 @@
 import type { EquipSlot, Item, WeaponType } from '../data/items';
 import { PASSIVE_BY_ID } from '../data/passives';
-import { SKILLS, type SkillId } from '../data/skills';
+import { SKILLS, SKILL_UPGRADE_LEVEL, type SkillId } from '../data/skills';
 import type { Flag, StatKey } from '../data/stats';
 import { baseOf, itemFlags, itemStats } from './loot';
 import type { GameState } from './state';
@@ -50,7 +50,7 @@ export function computeDerived(state: GameState, override?: { slot: EquipSlot; i
     for (const [k, v] of Object.entries(p.stats)) add(k as StatKey, v as number);
     for (const f of p.flags) flags.add(f);
   }
-  if (state.level >= 8) {
+  if (state.level >= SKILL_UPGRADE_LEVEL) {
     for (const [sid, choice] of Object.entries(state.upgrades)) {
       if (choice === undefined) continue;
       flags.add(SKILLS[sid as SkillId].upgrades[choice].flag);

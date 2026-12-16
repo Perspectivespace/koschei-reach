@@ -8,4 +8,6 @@ export interface GameHost {
   applyStateChange(): void;
   discardItem(item: Item): void;
   refreshSkills(): void;
+  /** Уровень области — предел закалки в кузне. */
+  zoneLevel: number;
 }

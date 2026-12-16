@@ -16,7 +16,7 @@ export interface SkillDef {
   upgrades: [SkillUpgrade, SkillUpgrade];
 }
 
-export const SKILL_UPGRADE_LEVEL = 8;
+export const SKILL_UPGRADE_LEVEL = 6;
 
 export const SKILLS: Record<SkillId, SkillDef> = {
   staff: {
