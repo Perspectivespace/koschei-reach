@@ -285,7 +285,7 @@ html, body, button, #ui, .card, .tooltip { font-size-adjust: 0.56; letter-spacin
 .node-label.on { fill: #fff3d0; }
 .branch-label { text-anchor: middle; font-family: Tiny5, monospace; letter-spacing: .15em; text-transform: uppercase; paint-order: stroke; stroke: #000; stroke-width: .22em; }
 .branch-icon { image-rendering: pixelated; }
-.tree .upgrades { position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; padding: 8px 10px; background: #0a0806f2; border: 2px solid #5a4528; box-shadow: 0 0 0 2px #000, 0 -6px 30px #000; cursor: default; }
+.tree .upgrades { z-index: 5; position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; padding: 8px 10px; background: #0a0806f2; border: 2px solid #5a4528; box-shadow: 0 0 0 2px #000, 0 -6px 30px #000; cursor: default; }
 .tree .upgrades.hidden { display: none; }
 .btn.on { border-color: var(--gold2); color: #fff; }
 .tree .up-locked { padding: 4px 0; }

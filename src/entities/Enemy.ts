@@ -278,8 +278,8 @@ export class Enemy implements Target {
           else if (dist > far || !los) { const v = s.steer(this.x, this.y); mx = v.x; my = v.y; }
           else { mx = -dy / dist * 0.6 * this.orbitDir; my = dx / dist * 0.6 * this.orbitDir; }
           this.move(mx, my, 1, dt);
-          if (this.atkCd <= 0 && dist < (b === 'caster' ? 470 : 420) && los) {
-            this.st = 'windup'; this.t = b === 'caster' ? 0.45 : 0.4;
+          if (this.atkCd <= 0 && dist < (b === 'caster' ? 470 : 420) && los && (b !== 'caster' || s.casterCanCast())) {
+            this.st = 'windup'; this.t = b === 'caster' ? 0.9 : 0.4;
             this.tx = p.x; this.ty = p.y;
           }
           break;
@@ -334,7 +334,8 @@ export class Enemy implements Target {
                 this.curse(p.x + Math.cos(a) * 90, p.y + Math.sin(a) * 90);
               }
             }
-            this.st = 'recover'; this.t = 0.4; this.atkCd = 2.7 * this.atkCdMult;
+            s.casterCast();
+            this.st = 'recover'; this.t = 0.6; this.atkCd = 5.6 * this.atkCdMult;
           } else if (b === 'skirmisher') {
             this.st = 'lunge'; this.t = 0.26; this.hitCount = 0;
           }
@@ -388,7 +389,7 @@ export class Enemy implements Target {
   private curse(x: number, y: number) {
     const s = this.scene;
     const col = this.def.id === 'bayun' ? 0xc08aff : 0x7fff9a;
-    s.addTele({ kind: 'circle', x, y, r: 58, dur: 0.85, color: col, owner: this, swirl: true, onDone: () => {
+    s.addTele({ kind: 'circle', x, y, r: 58, dur: 1.15, color: col, owner: this, swirl: true, onDone: () => {
       const p = s.player;
       if (Math.hypot(p.x - x, p.y - y) < 58 + p.r) {
         s.hurtPlayer(this.dmg, { kind: 'poison', source: this, frost: this.def.id === 'bayun' });
@@ -408,7 +409,7 @@ export class Enemy implements Target {
         s.fx('violet', 16, this.x, this.y - 20);
         this.x = nx; this.y = ny;
         s.fx('violet', 16, this.x, this.y - 20);
-        this.atkCd = Math.min(this.atkCd, 0.6);
+        this.atkCd = Math.max(this.atkCd, 1.6); // после телепорта не колдует сразу
         return;
       }
     }

@@ -972,6 +972,11 @@ export class GameScene extends Phaser.Scene implements GameHost {
     UI.screens.choice(title, sub, opts, () => { UI.screens.hide(); this.applyStateChange(); });
   }
 
+  /** Общий лимит ведьм: между началами колдовства любых ведьм/Баюнов не меньше 2,2 с. */
+  casterGate = 0;
+  casterCanCast() { return this.gameTime >= this.casterGate; }
+  casterCast() { this.casterGate = this.gameTime + 2.2; }
+
   refreshSkills() {
     for (const id of ['thunder', 'feather'] as SkillId[]) {
       const def = skillDef(this.state, id);
