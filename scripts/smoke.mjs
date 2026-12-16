@@ -117,6 +117,82 @@ await sleep(3500);
 const after = await page2.evaluate(() => { const s = window.KR.scene; return { dead: s.boss.dead, portal: !!s.portal, bonus: s.state.bonusPoints, level: s.state.level }; });
 console.log('boss killed', JSON.stringify(after));
 
+
+// 4. Акты II–III и Пределы Нави (dev-режимы)
+async function devPage(mode) {
+  const pg = await ctx.newPage();
+  watch(pg);
+  await pg.goto(url + (url.includes('?') ? '&' : '?') + 'dev=' + mode, { waitUntil: 'load' });
+  await pg.waitForFunction(() => window.KR && window.KR.scene && window.KR.scene.player, null, { timeout: 20000 });
+  await sleep(1500);
+  return pg;
+}
+for (const mode of ['act2', 'act3']) {
+  const pg = await devPage(mode);
+  const info = await pg.evaluate(() => { const s = window.KR.scene; const ids = {}; for (const e of s.enemies) ids[e.def.id] = (ids[e.def.id] || 0) + 1; return { act: s.act, zone: s.zone.name, enemies: ids }; });
+  console.log(mode, JSON.stringify(info));
+  await pg.evaluate(() => { const s = window.KR.scene, p = s.player; let best = null, bd = 1e9; for (const e of s.enemies) { const d = Math.hypot(e.x - p.x, e.y - p.y); if (d < bd && !e.minion) { bd = d; best = e; } } if (best) { p.x = best.x - 200; p.y = best.y + 30; p.iframes = 2; } });
+  await sleep(900);
+  await pg.screenshot({ path: out + '/v4-' + mode + '.png' });
+  await pg.close();
+}
+{
+  const pg = await devPage('yaga');
+  await pg.waitForFunction(() => window.KR.scene.boss && window.KR.scene.boss.active, null, { timeout: 20000 });
+  await pg.evaluate(() => { const s = window.KR.scene; s.__g = setInterval(() => { s.player.hp = s.d.maxHp; }, 50); s.boss.hp = s.boss.maxHp * 0.6; s.player.x = s.boss.x + 60; s.player.y = s.boss.y + 220; });
+  await sleep(5000);
+  await pg.screenshot({ path: out + '/v4-yaga.png' });
+  const yi = await pg.evaluate(() => { const b = window.KR.scene.boss; return { name: b.name, phase: b.phase, state: b.state, windows: b.stats.windows }; });
+  console.log('yaga', JSON.stringify(yi));
+  await pg.evaluate(() => { const s = window.KR.scene; s.damage(s.boss, 1e7, false, {}); });
+  await sleep(3500);
+  const ya = await pg.evaluate(() => { const s = window.KR.scene; return { dead: s.boss.dead, portal: !!s.portal }; });
+  console.log('yaga killed', JSON.stringify(ya));
+  await pg.close();
+}
+{
+  const pg = await devPage('koschei');
+  await pg.waitForFunction(() => window.KR.scene.boss && window.KR.scene.boss.active, null, { timeout: 20000 });
+  const seq = await pg.evaluate(async () => {
+    const s = window.KR.scene, b = s.boss, out = [];
+    s.__g = setInterval(() => { s.player.hp = s.d.maxHp; }, 50);
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const kill = async (id) => { const e = s.enemies.find((x) => !x.dead && x.def.id === id); if (!e) return false; s.damage(e, 1e7, false, {}); await wait(300); return true; };
+    s.damage(b, 1e7, false, {}); await wait(300);
+    out.push({ step: 'hit1', frac: +(b.hp / b.maxHp).toFixed(2), seal: b.seal, status: b.status() });
+    s.damage(b, 1e7, false, {}); out.push({ step: 'immortal', frac: +(b.hp / b.maxHp).toFixed(2) });
+    out.push({ hare: await kill('hare'), seal: b.seal });
+    out.push({ duck: await kill('duck'), seal: b.seal, phase: b.phase });
+    await wait(2500);
+    s.damage(b, 1e7, false, {}); await wait(300);
+    out.push({ step: 'hit2', frac: +(b.hp / b.maxHp).toFixed(2), seal: b.seal });
+    s.player.x = b.x + 80; s.player.y = b.y + 200;
+    await wait(1200);
+    return out;
+  });
+  await pg.screenshot({ path: out + '/v4-koschei.png' });
+  const seq2 = await pg.evaluate(async () => {
+    const s = window.KR.scene, b = s.boss, out = [];
+    const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+    const kill = async (id) => { const e = s.enemies.find((x) => !x.dead && x.def.id === id); if (!e) return false; s.damage(e, 1e7, false, {}); await wait(300); return true; };
+    out.push({ egg: await kill('egg'), seal: b.seal });
+    out.push({ needle: await kill('needle'), seal: b.seal, phase: b.phase });
+    await wait(2500);
+    s.damage(b, 1e7, false, {}); await wait(4000);
+    if (s.portalPos) { s.player.x = s.portalPos.x; s.player.y = s.portalPos.y; }
+    await wait(2500);
+    out.push({ dead: b.dead, portal: !!s.portal, victory: !!document.querySelector('.screen') && document.body.innerText.includes('Пределы Нави') });
+    return out;
+  });
+  console.log('koschei', JSON.stringify(seq.concat(seq2)));
+  const btn = await pg.$('text=Войти в Пределы Нави');
+  if (btn) { await btn.click(); await pg.waitForFunction(() => window.KR.scene && window.KR.scene.endless > 0 && window.KR.scene.player, null, { timeout: 20000 }); await sleep(1500); }
+  const en = await pg.evaluate(() => { const s = window.KR.scene; return { endless: s.endless, mods: [...(s.endlessMods || [])], level: s.zoneLevel, enemies: s.enemies.length }; });
+  console.log('endless', JSON.stringify(en), 'button', !!btn);
+  await pg.screenshot({ path: out + '/v4-endless.png' });
+  await pg.close();
+}
+
 console.log('errors', errors.length, errors.slice(0, 15));
 await browser.close();
 process.exit(errors.length ? 1 : 0);

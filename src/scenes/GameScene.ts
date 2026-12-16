@@ -1819,7 +1819,7 @@ export class GameScene extends Phaser.Scene implements GameHost {
       if (e.maxShield > 0 && e.shield > 0) { g.fillStyle(0xc8a8ff, 1); g.fillRect(x, y - 3, w * (e.shield / e.maxShield), 2); }
     }
     const b = this.boss;
-    if (b && b.active && !b.dead) UI.hud.boss(`${b.name}${b.phase > 1 ? ' · фаза ' + b.phase : ''}`, b.hp / b.maxHp);
+    if (b && b.active && !b.dead) { const stt = b.status?.() ?? ''; UI.hud.boss(`${b.name}${b.phase > 1 ? ' · фаза ' + b.phase : ''}${stt ? ' · ' + stt : ''}`, b.hp / b.maxHp); }
   }
 
   private renderDarkness() {

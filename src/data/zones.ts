@@ -57,7 +57,7 @@ export const ZONES: ZoneDef[] = [
   },
   // Этап 4: акты II и III добавляются данными + новыми поведениями врагов/боссов
   {
-    act: 2, id: 'forest', name: 'Лихолесье', subtitle: 'Акт II', available: false, xpMult: 1.5, levelBase: 5,
+    act: 2, id: 'forest', name: 'Лихолесье', subtitle: 'Акт II', available: true, xpMult: 1.5, levelBase: 5,
     palette: {
       ground: ['#14161f', '#181a24', '#11131b'], moss: ['#141c2a', '#18223a', '#121a26'], grass: ['#152018', '#1a281d', '#121b14'],
       shallow: '#1a2c44', deep: '#05080f', deepGlow: '#0e1a2c', fogTint: 0x6f86c8, lightTint: 0xffc070, darkness: 0x03040a, darkAlpha: 0.7,
@@ -68,10 +68,10 @@ export const ZONES: ZoneDef[] = [
       { name: 'Бурелом', fill: 0.49, size: 62, rooms: 8, enemies: [{ id: 'volkolak', w: 2 }, { id: 'gus', w: 2 }, { id: 'bayun', w: 2 }, { id: 'leshy', w: 2 }, { id: 'mavka', w: 1 }], totems: 2 },
     ],
     enemies: [ { id: 'volkolak', w: 3 }, { id: 'gus', w: 2 }, { id: 'bayun', w: 2 }, { id: 'leshy', w: 1 }, { id: 'upyr', w: 1 }, { id: 'vedma', w: 1 } ],
-    boss: { id: 'yaga', name: 'Баба-Яга', hp: 9000, arena: 'Избушка', xp: 1200 },
+    boss: { id: 'yaga', name: 'Баба-Яга', hp: 7000, arena: 'Избушка', xp: 1200 },
   },
   {
-    act: 3, id: 'pogost', name: 'Кощеев Погост', subtitle: 'Акт III', available: false, xpMult: 2.2, levelBase: 9,
+    act: 3, id: 'pogost', name: 'Кощеев Погост', subtitle: 'Акт III', available: true, xpMult: 2.2, levelBase: 9,
     palette: {
       ground: ['#2a2626', '#2e2a29', '#242121'], moss: ['#2c2524', '#332a28', '#28211f'], grass: ['#2a2622', '#30291f', '#25211c'],
       shallow: '#4a2424', deep: '#120607', deepGlow: '#3a1010', fogTint: 0xc8b8a0, lightTint: 0xffd36b, darkness: 0x080404, darkAlpha: 0.66,
@@ -82,6 +82,6 @@ export const ZONES: ZoneDef[] = [
       { name: 'Чертог', fill: 0.48, size: 60, rooms: 8, enemies: [{ id: 'druzhinnik', w: 3 }, { id: 'poludnitsa', w: 2 }, { id: 'kostomakh', w: 2 }, { id: 'voron', w: 2 }, { id: 'volkolak', w: 1 }], totems: 2 },
     ],
     enemies: [ { id: 'druzhinnik', w: 3 }, { id: 'voron', w: 2 }, { id: 'poludnitsa', w: 2 }, { id: 'kostomakh', w: 1 }, { id: 'upyr', w: 1 }, { id: 'volkolak', w: 1 } ],
-    boss: { id: 'koschei', name: 'Кощей Бессмертный', hp: 22000, arena: 'Чертог Кощея', xp: 2500 },
+    boss: { id: 'koschei', name: 'Кощей Бессмертный', hp: 12000, arena: 'Чертог Кощея', xp: 2500 },
   },
 ];
